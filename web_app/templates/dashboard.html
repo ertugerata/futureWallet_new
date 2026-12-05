@@ -248,50 +248,7 @@
         <h2>Yeni Karar Ekle</h2>
         <button class="btn-close" id="btnCloseModal">&times;</button>
       </div>
-      <form id="decisionForm" class="modal-body">
-        <div class="form-row">
-          <label>Varlık Sembolü</label>
-          <input type="text" name="asset_symbol" required placeholder="BTC, ETH, TRY/USD, GC=F…">
-        </div>
-        <div class="form-row">
-          <label>Eylem</label>
-          <select name="action" required>
-            <option value="BUY">Alış (BUY)</option>
-            <option value="SELL">Satış (SELL)</option>
-            <option value="HOLD">Tut (HOLD)</option>
-          </select>
-        </div>
-        <div class="form-row">
-          <label>Duygu / Neden (Sentiment)</label>
-          <select name="sentiment" required>
-            <option value="FOMO">FOMO – korku/kaçırma</option>
-            <option value="STRATEGIC">Stratejik Analiz</option>
-            <option value="PANIC">Panik Satışı</option>
-            <option value="DIVIDEND">Temettü / Gelir</option>
-            <option value="OPPORTUNITY">Fırsat</option>
-          </select>
-        </div>
-        <div class="form-row form-row-wide">
-          <label>Gerekçesi (Rationale)</label>
-          <textarea name="rationale" rows="3" required placeholder="Neden bu kararı aldın?"></textarea>
-        </div>
-        <div class="form-row form-row-wide">
-          <label>Hedef Fiyat (opsiyonel)</label>
-          <input type="number" name="target_price" step="0.01" placeholder="örn: 50000">
-        </div>
-        <div class="form-row">
-          <label>Hedef Tarih (opsiyonel)</label>
-          <input type="date" name="target_date">
-        </div>
-        <div class="form-row">
-          <label>Karar Tarihi (opsiyonel, geçmiş olabilir)</label>
-          <input type="date" name="decision_date">
-        </div>
-        <div class="modal-actions">
-          <button type="submit" class="btn btn-primary">Kaydet</button>
-          <button type="button" class="btn btn-ghost" id="btnCancelModal">İptal</button>
-        </div>
-      </form>
+      <div id="decisionFormContainer" class="modal-body"></div>
     </div>
   </div>
 

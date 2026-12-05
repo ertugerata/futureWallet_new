@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 import config
+from services.utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,7 @@ def _check_ai_rate_limit(user_id: str, endpoint: str) -> tuple[bool, int | None]
     Returns:
         (allowed, retry_after_seconds)
     """
-    now = datetime.now()
+    now = utc_now()
     minute_key = f"{user_id}:{endpoint}:minute"
     daily_key = f"{user_id}:{endpoint}:daily"
 

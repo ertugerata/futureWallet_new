@@ -3,12 +3,14 @@ Multi-Asset Portfolio Manager
 Kripto + Borsa + Emtia + Forex varlıklarını yönetir
 """
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Literal
 
 import ccxt
 import pandas as pd
 import yfinance as yf
+
+from services.utils import utc_now, utc_today
 
 
 class AssetManager:
@@ -64,11 +66,9 @@ class AssetManager:
                 return price_usd
             elif base_currency == "TRY":
                 # USD -> TRY dönüşümü (anlık kur için price_service kullan)
-                from datetime import date
-
                 from services.price_service import get_fx_rate_on
 
-                fx = get_fx_rate_on("USD", "TRY", date.today())
+                fx = get_fx_rate_on("USD", "TRY", utc_today())
                 if fx and fx > 0:
                     return price_usd * fx
             return price_usd
@@ -98,7 +98,7 @@ class AssetManager:
         """
         try:
             config = self.ASSET_TYPES[asset_type]
-            start_date = datetime.now() - timedelta(days=days)
+            start_date = utc_now() - timedelta(days=days)
 
             # Prefer yfinance for historical data generally as it's easier for plotting (except maybe very specific crypto)
             if config["source"] == "yfinance":
@@ -169,7 +169,7 @@ class AssetManager:
                     "error": "Price fetch failed",
                 }
 
-        return {"total": total_value, "assets": details, "timestamp": datetime.now()}
+        return {"total": total_value, "assets": details, "timestamp": utc_now()}
 
     def compare_performance(self, symbols: list[dict], days: int = 365) -> pd.DataFrame:
         """

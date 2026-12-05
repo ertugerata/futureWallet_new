@@ -29,6 +29,7 @@ from services.pb import (
     pb_eq,
     pb_filter,
 )
+from services.utils import utc_today
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +207,7 @@ def get_portfolio_snapshot(
 ) -> PortfolioSnapshot:
     """Kullanıcının portföy snapshot'ı."""
     if as_of is None:
-        as_of = date.today()
+        as_of = utc_today()
 
     holdings = _get_holdings_at_date(user_id, as_of)
 
@@ -273,12 +274,13 @@ def time_travel_portfolio(
     user_id: str,
     t_start: date,
     t_target: date,
-    price_fn: Callable[[str, str, date, Literal["USD", "TRY"]], float | None] | None = None,
+    price_fn: Callable[[str, str, date], float | None]
+    | Callable[[str, str, date, Literal["USD", "TRY"]], float | None]
+    | None = None,
     base_currency: Literal["USD", "TRY"] = "USD",
 ) -> TimeTravelResult:
     """T_start pozisyonlarını T_target fiyatlarıyla değerler."""
     start_holdings = _get_holdings_at_date(user_id, t_start)
-
 
     if price_fn is None:
         from services.price_service import get_price_on
@@ -292,10 +294,10 @@ def time_travel_portfolio(
         try:
             argcount = price_fn.__code__.co_argcount
             if argcount == 4:
-                return price_fn(sym, atype, dt, base_currency)
+                return price_fn(sym, atype, dt, base_currency)  # type: ignore[call-arg]
         except Exception:
             pass
-        return price_fn(sym, atype, dt)
+        return price_fn(sym, atype, dt)  # type: ignore[call-arg]
 
     value_at_start = 0.0
     value_at_target = 0.0
@@ -306,8 +308,12 @@ def time_travel_portfolio(
         if qty <= 0:
             continue
         atype = h.get("type", _guess_asset_type(sym))
-        _call_price_fn(sym, atype, t_start) or 0.0
-        _call_price_fn(sym, atype, t_target) or 0.0
+        price_start = _call_price_fn(sym, atype, t_start)
+        price_target = _call_price_fn(sym, atype, t_target)
+        if price_start is not None:
+            value_at_start += qty * price_start
+        if price_target is not None:
+            value_at_target += qty * price_target
 
     pnl = value_at_target - value_at_start
     pnl_pct = (pnl / value_at_start * 100.0) if value_at_start > 0 else 0.0
@@ -339,7 +345,7 @@ def add_transaction(
 ) -> dict:
     """Yeni bir işlem kaydı ekler (event log). SELL işleminde stok kontrolü yapar."""
     if timestamp is None:
-        timestamp = date.today()
+        timestamp = utc_today()
 
     tx_type_upper = tx_type.upper()
     allowed = {t.value for t in TransactionType}

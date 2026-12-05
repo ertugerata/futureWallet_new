@@ -31,11 +31,15 @@ def _fixed_returns(mean: float = 0.001, base: float = 0.02, n: int = 500) -> pd.
 
 @pytest.fixture()
 def no_network(monkeypatch) -> None:
-    monkeypatch.setattr(sim.AssetManager, "get_price", lambda self, symbol, asset_type: 100.0)
+    monkeypatch.setattr(
+        sim.AssetManager, "get_price", lambda self, symbol, asset_type, base_currency="USD": 100.0
+    )
     monkeypatch.setattr(
         sim,
         "_fetch_all_asset_returns",
-        lambda assets, days=504: {a["symbol"]: _fixed_returns() for a in assets},
+        lambda assets, days=504, base_currency="USD": {
+            a["symbol"]: _fixed_returns() for a in assets
+        },
     )
 
 
@@ -73,11 +77,13 @@ def test_market_crash_shock_persists_to_maturity() -> None:
 
 def test_singular_covariance_does_not_crash(monkeypatch) -> None:
     """Tüm varlıkların verisi yok → cov sıfır matrisi; epsilon fallback çözülmeli."""
-    monkeypatch.setattr(sim.AssetManager, "get_price", lambda self, symbol, asset_type: 50.0)
+    monkeypatch.setattr(
+        sim.AssetManager, "get_price", lambda self, symbol, asset_type, base_currency="USD": 50.0
+    )
     monkeypatch.setattr(
         sim,
         "_fetch_all_asset_returns",
-        lambda assets, days=504: {a["symbol"]: None for a in assets},
+        lambda assets, days=504, base_currency="USD": {a["symbol"]: None for a in assets},
     )
     res = sim.monte_carlo_simulation(
         user_id="u1",
@@ -94,11 +100,15 @@ def test_singular_covariance_does_not_crash(monkeypatch) -> None:
 
 def test_cholesky_multivariate_reproducible_and_ordered(monkeypatch) -> None:
     # İki varlık aynı seriyi döner → kovaryans tekil; korelasyon yolu Cholesky fallback'i dener
-    monkeypatch.setattr(sim.AssetManager, "get_price", lambda self, symbol, asset_type: 100.0)
+    monkeypatch.setattr(
+        sim.AssetManager, "get_price", lambda self, symbol, asset_type, base_currency="USD": 100.0
+    )
     monkeypatch.setattr(
         sim,
         "_fetch_all_asset_returns",
-        lambda assets, days=504: {a["symbol"]: _fixed_returns() for a in assets},
+        lambda assets, days=504, base_currency="USD": {
+            a["symbol"]: _fixed_returns() for a in assets
+        },
     )
     assets = [
         {"symbol": "BTC", "type": "crypto", "amount": 1.0},
@@ -137,11 +147,15 @@ def test_monte_carlo_api_limits_422(api_client, auth_headers) -> None:
 def test_monte_carlo_api_three_horizons_single_call(
     api_client, test_db, auth_headers, monkeypatch
 ) -> None:
-    monkeypatch.setattr(sim.AssetManager, "get_price", lambda self, symbol, asset_type: 100.0)
+    monkeypatch.setattr(
+        sim.AssetManager, "get_price", lambda self, symbol, asset_type, base_currency="USD": 100.0
+    )
     monkeypatch.setattr(
         sim,
         "_fetch_all_asset_returns",
-        lambda assets, days=504: {a["symbol"]: _fixed_returns() for a in assets},
+        lambda assets, days=504, base_currency="USD": {
+            a["symbol"]: _fixed_returns() for a in assets
+        },
     )
     resp = api_client.get(
         "/api/simulation/monte-carlo",

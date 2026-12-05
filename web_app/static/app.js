@@ -599,11 +599,27 @@ function setCurrency(cur) {
   $('#btnTT').addEventListener('click', runTimeTravel);
   $('#btnShowDecisionForm').addEventListener('click', () => {
     $('#decisionModal').hidden = false;
-    $('#decisionForm').reset();
+    if (!window._decisionFormInitialized) {
+      renderDecisionForm($('#decisionFormContainer'), {
+        currency: window._currency,
+        onSubmit: async (data) => {
+          try {
+            await api('/api/decisions', { method: 'POST', body: data });
+            toast('Karar kaydedildi', 'success');
+            $('#decisionModal').hidden = true;
+            loadDecisions();
+            loadSentimentSummary();
+          } catch (e) {
+            if (e.message !== '401 Unauthorized') toast('Kaydetme: ' + e.message, 'error');
+          }
+        },
+        onCancel: () => { $('#decisionModal').hidden = true; },
+      });
+      window._decisionFormInitialized = true;
+    }
   });
   $('#btnCloseModal').addEventListener('click', () => { $('#decisionModal').hidden = true; });
   $('#btnCancelModal').addEventListener('click', () => { $('#decisionModal').hidden = true; });
-  $('#decisionForm').addEventListener('submit', (e) => { e.preventDefault(); createDecision(new FormData(e.target)); });
   $('#txForm').addEventListener('submit', addTransaction);
   $('#shadowForm').addEventListener('submit', addShadowPosition);
   $('#btnCfCompare').addEventListener('click', runCounterfactual);

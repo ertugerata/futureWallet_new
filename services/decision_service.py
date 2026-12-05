@@ -40,6 +40,7 @@ from services.pb import (
     pb_eq,
     pb_filter,
 )
+from services.utils import parse_optional_positive_float, utc_today
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ def create_decision(
     transaction_id: str | None = None,
 ) -> dict:
     """Yeni bir karar kaydı oluşturur."""
-    if decision_date is not None and decision_date > date.today():
+    if decision_date is not None and decision_date > utc_today():
         raise ValueError("decision_date gelecekte olamaz")
 
     action_upper = action.upper()
@@ -257,15 +258,17 @@ def decision_to_dict(record) -> dict:
         "action": getattr(record, "action", ""),
         "rationale": getattr(record, "rationale", None),
         "sentiment": getattr(record, "sentiment", None),
-        "target_price": getattr(record, "target_price", None),
+        "target_price": parse_optional_positive_float(getattr(record, "target_price", None)),
         "target_date": _parse_pb_date(getattr(record, "target_date", None)),
         "status": getattr(record, "status", "OPEN"),
         "ai_retrospective": getattr(record, "ai_retrospective", None),
         "transaction_id": getattr(record, "transaction", None),
         "user": getattr(record, "user", None),
         "decision_date": _parse_pb_date(getattr(record, "decision_date", None)),
-        "outcome_return_pct": getattr(record, "outcome_return_pct", None),
-        "outcome_price": getattr(record, "outcome_price", None),
+        "outcome_return_pct": parse_optional_positive_float(
+            getattr(record, "outcome_return_pct", None)
+        ),
+        "outcome_price": parse_optional_positive_float(getattr(record, "outcome_price", None)),
         "target_hit": getattr(record, "target_hit", None),
     }
 
@@ -366,7 +369,7 @@ def check_decision_target(
             target_hit = current_price <= decision["target_price"]
 
     target_date_passed = (
-        decision["target_date"] is not None and decision["target_date"] < date.today()
+        decision["target_date"] is not None and decision["target_date"] < utc_today()
     )
 
     if decision["status"] == "REVIEWED":
@@ -393,7 +396,7 @@ def get_decisions_due_for_review() -> list[dict]:
     """Hedef tarihi geçmiş ama henüz REVIEWED edilmemiş kararlar."""
     due: list[dict] = []
     for d in list_decisions(status="OPEN"):
-        if d["target_date"] is not None and d["target_date"] < date.today():
+        if d["target_date"] is not None and d["target_date"] < utc_today():
             due.append(d)
     due.sort(key=lambda d: d["target_date"] or date.min)
     return due
@@ -455,7 +458,7 @@ def evaluate_decision(
     if dec.get("user") != user_id:
         raise PermissionError("Decision not owned by user")
 
-    target_d = as_of or dec.get("target_date") or date.today()
+    target_d = as_of or dec.get("target_date") or utc_today()
     sym = dec.get("asset_symbol", "")
     atype = _guess_asset_type(sym)
 
@@ -489,7 +492,7 @@ def evaluate_decision(
 
 def auto_close_expired_decisions(days_before: int = 0) -> list[dict]:
     """Hedef tarihleri dolmuş ama REVIEWED yapılmamış kararları EXPIRED yapar ve sonuçları doldurur."""
-    cutoff = date.today() - timedelta(days=days_before)
+    cutoff = utc_today() - timedelta(days=days_before)
     closed: list[dict] = []
 
     # Admin client ile tüm OPEN kararları çek (user client listRule sadece kendi kararlarını görür)

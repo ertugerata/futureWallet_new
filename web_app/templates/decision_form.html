@@ -25,50 +25,7 @@
       <div class="panel-head">
         <h2>Yeni Karar Ekle</h2>
       </div>
-      <form id="decisionForm" class="modal-body">
-        <div class="form-row">
-          <label>Varlık Sembolü</label>
-          <input type="text" name="asset_symbol" required placeholder="BTC, ETH, GC=F, THYAO.IS…">
-        </div>
-        <div class="form-row">
-          <label>Eylem</label>
-          <select name="action" required>
-            <option value="BUY">Alış (BUY)</option>
-            <option value="SELL">Satış (SELL)</option>
-            <option value="HOLD">Tut (HOLD)</option>
-          </select>
-        </div>
-        <div class="form-row">
-          <label>Duygu / Neden (Sentiment)</label>
-          <select name="sentiment" required>
-            <option value="FOMO">FOMO – korku/kaçırma</option>
-            <option value="STRATEGIC">Stratejik Analiz</option>
-            <option value="PANIC">Panik Satışı</option>
-            <option value="DIVIDEND">Temettü / Gelir</option>
-            <option value="OPPORTUNITY">Fırsat</option>
-          </select>
-        </div>
-        <div class="form-row form-row-wide">
-          <label>Gerekçesi (Rationale)</label>
-          <textarea name="rationale" rows="3" required placeholder="Neden bu kararı aldın?"></textarea>
-        </div>
-        <div class="form-row form-row-wide">
-          <label>Hedef Fiyat (opsiyonel)</label>
-          <input type="number" name="target_price" step="0.01" placeholder="örn: 50000">
-        </div>
-        <div class="form-row">
-          <label>Hedef Tarih (opsiyonel)</label>
-          <input type="date" name="target_date">
-        </div>
-        <div class="form-row">
-          <label>Karar Tarihi (opsiyonel, geçmiş olabilir)</label>
-          <input type="date" name="decision_date">
-        </div>
-        <div class="modal-actions">
-          <button type="submit" class="btn btn-primary">Kaydet</button>
-        </div>
-        <p class="login-error" id="formError" hidden></p>
-      </form>
+      <div id="decisionFormContainer" class="modal-body"></div>
     </section>
   </main>
 
@@ -80,5 +37,51 @@
   </footer>
 
   <script src="/static/decision_form.js"></script>
+  <script>
+    // Initialize shared decision form for standalone page
+    document.addEventListener('DOMContentLoaded', function () {
+      if (typeof renderDecisionForm === 'function') {
+        renderDecisionForm(document.getElementById('decisionFormContainer'), {
+          currency: 'TRY', // Default for standalone page
+          onSubmit: async (data) => {
+            try {
+              const res = await fetch('/api/decisions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                body: JSON.stringify(data),
+              });
+              if (res.status === 401) {
+                window.location.href = '/web/login';
+                return;
+              }
+              if (res.ok) {
+                window.location.href = '/web/';
+              } else {
+                const err = await res.json().catch(() => ({ detail: res.statusText }));
+                const msg = Array.isArray(err.detail)
+                  ? err.detail.map(d => (d.loc || []).join('.') + ': ' + d.msg).join('\n')
+                  : (err.detail || res.statusText);
+                throw new Error(msg);
+              }
+            } catch (err) {
+              const errEl = document.getElementById('formError');
+              errEl.textContent = 'Hata: ' + err.message;
+              errEl.hidden = false;
+            }
+          },
+        });
+      }
+    });
+  </script>
+  </main>
+
+  <footer class="disclaimer">
+    <strong>⚠️ Yasal Uyarı:</strong> Bu ürün yatırım tavsiyesi değildir. FutureWallet, yatırımcıların karar
+    süreçlerini takip etmeleri için bir karar destek platformudur. Burada sunulan bilgiler geçmiş verilere
+    dayanır ve geleceği garanti etmez. Yatırım kararlarınızı vermeden önce kendi araştırmanızı yapın ve
+    gerekirse profesyonel finansal danışmana başvurun.
+  </footer>
+
 </body>
 </html>

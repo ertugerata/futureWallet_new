@@ -17,11 +17,14 @@ Düzeltmeler:
 
 from __future__ import annotations
 
+from typing import Literal
+
 import numpy as np
 import pandas as pd
 
-from services.asset_types import infer_portfolio_currency
+from services.asset_types import get_asset_currency
 from services.multi_asset_manager import AssetManager
+from services.price_service import get_fx_rates_in_range
 
 # ---------------------------------------------------------------------------
 # Tip tanımları
@@ -45,8 +48,9 @@ def _fetch_asset_returns(
     symbol: str,
     asset_type: str,
     days: int = 504,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> pd.Series | None:
-    """Bir varlığın günlük log getiri serisi.
+    """Bir varlığın günlük log getiri serisi (base_currency cinsinden).
 
     Returns:
         İndeksi date, değerleri log getiri (float). Boşsa None.
@@ -56,31 +60,76 @@ def _fetch_asset_returns(
     if data is None or data.empty:
         return None
 
+    close_series = _extract_close_series(data)
+    if close_series is None or close_series.empty:
+        return None
+
+    # Convert index to date
+    close_series.index = pd.to_datetime(close_series.index).date
+
+    # FX conversion if needed
+    asset_currency = get_asset_currency(symbol)
+    if asset_currency != base_currency:
+        close_series = _convert_prices_to_currency(close_series, asset_currency, base_currency)
+        if close_series is None or close_series.empty:
+            return None
+
+    log_returns = np.log(close_series / close_series.shift(1)).dropna()
+    return log_returns
+
+
+def _extract_close_series(data: pd.DataFrame) -> pd.Series | None:
+    """Extract Close price series from yfinance/ccxt DataFrame."""
     if isinstance(data.columns, pd.MultiIndex):
         close_series = data["Close"]
         if isinstance(close_series, pd.DataFrame):
             close_series = close_series.iloc[:, 0]
     else:
         close_series = data.get("Close", data.iloc[:, 0])
+    return close_series
 
-    if close_series is None or close_series.empty:
+
+def _convert_prices_to_currency(
+    close_series: pd.Series,
+    from_currency: Literal["USD", "TRY"],
+    to_currency: Literal["USD", "TRY"],
+) -> pd.Series | None:
+    """Convert price series from one currency to another using historical FX rates."""
+    if from_currency == to_currency:
+        return close_series
+
+    start_date = close_series.index.min()
+    end_date = close_series.index.max()
+
+    if from_currency == "TRY" and to_currency == "USD":
+        fx_rates = get_fx_rates_in_range("TRY", "USD", start_date, end_date)
+    elif from_currency == "USD" and to_currency == "TRY":
+        fx_rates = get_fx_rates_in_range("USD", "TRY", start_date, end_date)
+    else:
         return None
 
-    log_returns = np.log(close_series / close_series.shift(1)).dropna()
-    log_returns.index = pd.to_datetime(log_returns.index).date
-    return log_returns
+    converted_prices = []
+    for d, price in close_series.items():
+        fx = fx_rates.get(d)
+        if fx is not None and fx > 0:
+            converted_prices.append(price * fx)
+        else:
+            converted_prices.append(np.nan)
+
+    return pd.Series(converted_prices, index=close_series.index).dropna()
 
 
 def _fetch_all_asset_returns(
     assets: list[dict],
     days: int = 504,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> dict[str, pd.Series | None]:
-    """Birden fazla varlık için log getiri serileri."""
+    """Birden fazla varlık için log getiri serileri (base_currency cinsinden)."""
     returns: dict[str, pd.Series | None] = {}
     for asset in assets:
         sym = asset["symbol"]
         typ = asset.get("type", "crypto")
-        rets = _fetch_asset_returns(sym, typ, days=days)
+        rets = _fetch_asset_returns(sym, typ, days=days, base_currency=base_currency)
         returns[sym] = rets
     return returns
 
@@ -231,14 +280,15 @@ def _compute_initial_values(
     asset_list: list[dict],
     user_id: str,
     use_ledger: bool,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> tuple[list[float], float, list[str], dict[str, dict]]:
-    """Compute initial values for each asset and total."""
+    """Compute initial values for each asset and total (base_currency cinsinden)."""
     asset_symbols = [a["symbol"] for a in asset_list]
     holdings: dict[str, dict] = {}
     if use_ledger:
         from services.ledger_service import get_portfolio_snapshot
 
-        snapshot = get_portfolio_snapshot(user_id=user_id, as_of=None)
+        snapshot = get_portfolio_snapshot(user_id=user_id, as_of=None, base_currency=base_currency)
         holdings = {h["asset_symbol"]: h for h in snapshot.get("holdings", [])}
 
     initial_values = []
@@ -247,7 +297,7 @@ def _compute_initial_values(
         if use_ledger:
             amount = holdings.get(a["symbol"], {}).get("quantity") or amount
         mgr = AssetManager()
-        price = mgr.get_price(a["symbol"], a.get("type", "crypto"))
+        price = mgr.get_price(a["symbol"], a.get("type", "crypto"), base_currency)
         if price is None:
             price = 1.0
         initial_values.append(amount * price)
@@ -260,9 +310,12 @@ def _compute_asset_statistics(
     asset_list: list[dict],
     asset_symbols: list[str],
     days: int,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> tuple[list[float], list[float], np.ndarray, bool]:
-    """Compute means, volatilities, covariance matrix for assets."""
-    returns_dict = _fetch_all_asset_returns(asset_list, days=min(days * 2, 504))
+    """Compute means, volatilities, covariance matrix for assets (base_currency cinsinden)."""
+    returns_dict = _fetch_all_asset_returns(
+        asset_list, days=min(days * 2, 504), base_currency=base_currency
+    )
 
     means: list[float] = []
     volds: list[float] = []
@@ -357,8 +410,9 @@ def monte_carlo_simulation(
     percentiles: list[int] | None = None,
     seed: int | None = None,
     use_ledger: bool = True,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> MonteCarloResult:
-    """Portföy için Monte Carlo simülasyonu (Prompt 10 düzeltmeleri).
+    """Portföy için Monte Carlo simülasyonu (Prompt 10 düzeltmeleri + Prompt 5 USD/TRY).
 
     Args:
         user_id: Kullanıcı ID (PocketBase). Snapshot çekmek için.
@@ -369,6 +423,8 @@ def monte_carlo_simulation(
         percentiles: Percentiller (varsayılan [5, 50, 95])
         seed: RNG seed (opsiyonel; reproducibility için)
         use_ledger: True → miktarlar ledger'dan gelir (Prompt 10)
+        base_currency: Sonuç para birimi (USD veya TRY). Tüm varlık fiyatları
+                       tarihsel kurlarla bu para birimine çevrilir.
 
     Returns:
         MonteCarloResult dict.
@@ -381,11 +437,11 @@ def monte_carlo_simulation(
     _validate_monte_carlo_params(n_simulations, days, asset_list)
 
     initial_values, total_initial, asset_symbols, _holdings = _compute_initial_values(
-        asset_list, user_id, use_ledger
+        asset_list, user_id, use_ledger, base_currency
     )
 
     means, volds, cov_matrix, missing_data_warning = _compute_asset_statistics(
-        asset_list, asset_symbols, days
+        asset_list, asset_symbols, days, base_currency
     )
 
     weights = np.array([v / total_initial for v in initial_values])
@@ -427,7 +483,7 @@ def monte_carlo_simulation(
     risk["definition"] = "loss-based, positive = loss, horizon = days"
 
     data_quality = "estimated" if missing_data_warning else "ok"
-    currency = infer_portfolio_currency(asset_symbols)
+    currency = base_currency
 
     return {
         "days": days,
@@ -523,20 +579,21 @@ def stress_test(
     days: int = 252,
     n_simulations: int = 1000,
     seed: int | None = None,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> StressTestResult:
-    """Makro şok senaryoları altında portföy değerlerini simüle et (Prompt 10, 12).
+    """Makro şok senaryoları altında portföy değerlerini simüle et (Prompt 10, 12 + Prompt 5 USD/TRY).
 
     Şoklar varlık sınıfı duyarlılık tablosuyla uygulanır. market_crash:
     anlık şok + sonraki tüm günlerde kalıcı kriz çarpanı.
 
     Args:
-        portfolio_value: Başlangıç portföy değeri
+        portfolio_value: Başlangıç portföy değeri (base_currency cinsinden)
         shocks: Özel şoklar (opsiyonel; key=senaryo adı, value=şok büyüklüğü)
         days: Simülasyon süresi
         n_simulations: Kaç patika
         seed: RNG seed
+        base_currency: Portföy değerinin para birimi (USD veya TRY)
 
-    Returns:
         StressTestResult dict.
     """
     _check_cell_budget(n_simulations, days)
@@ -607,6 +664,7 @@ def stress_test(
         "stressed_values": stressed_values,
         "worst_case": round(worst_value, 2),
         "worst_case_name": worst_name,
+        "currency": base_currency,
     }
 
 

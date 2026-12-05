@@ -38,11 +38,11 @@ def test_monte_carlo_default_budget_still_works(
 ) -> None:
     from services import simulation_service as sim
 
-    monkeypatch.setattr(sim.AssetManager, "get_price", lambda self, s, t: 100.0)
+    monkeypatch.setattr(sim.AssetManager, "get_price", lambda self, s, t, c="USD": 100.0)
     monkeypatch.setattr(
         sim,
         "_fetch_all_asset_returns",
-        lambda assets, days=504: {a["symbol"]: None for a in assets},
+        lambda assets, days=504, base_currency="USD": {a["symbol"]: None for a in assets},
     )
     resp = api_client.get(
         "/api/simulation/monte-carlo",

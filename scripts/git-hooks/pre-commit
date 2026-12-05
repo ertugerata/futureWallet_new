@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -e
+
+echo "🔍 [pre-commit] Graphify ile bağımlılık analizi yapılıyor..."
+
+# Seçenek A: Global veya PATH üzerindeki uv ile izole çalıştırma
+if command -v uv >/dev/null 2>&1; then
+    uv run graphify .
+# Seçenek B: Proje içindeki ./bin/uv kullanılıyorsa
+elif [ -x "./bin/uv" ]; then
+    ./bin/uv run graphify .
+# Seçenek C: Docker Compose servisi üzerinden çalıştırma
+elif command -v docker >/dev/null 2>&1; then
+    docker compose run --rm --no-deps backend graphify .
+else
+    echo "❌ Hata: uv veya docker bulunamadı. Graphify çalıştırılamadı."
+    exit 1
+fi
+
+echo "✅ [pre-commit] Graphify bağımlılık kontrolü başarılı."

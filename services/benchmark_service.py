@@ -23,6 +23,7 @@ import yfinance as yf
 
 from config import FRED_API_KEY, TCMB_API_KEY
 from services.pb import get_client, pb_compare, pb_filter
+from services.utils import parse_optional_positive_float, utc_today
 
 # ---------------------------------------------------------------------------
 # Sabitler / konfigürasyon
@@ -490,9 +491,9 @@ def fetch_and_save_macro_data(
       housing_index, source, is_estimate
     """
     if start is None:
-        start = date.today().replace(year=date.today().year - 1)
+        start = utc_today().replace(year=utc_today().year - 1)
     if end is None:
-        end = date.today()
+        end = utc_today()
 
     stats: dict[str, int] = {
         "gold_usd": 0,
@@ -660,8 +661,9 @@ def get_cpi_for_date(
 
     if records:
         val = getattr(records[0], col, None)
-        if val is not None and not (isinstance(val, float) and pd.isna(val)):
-            return float(val)
+        val = parse_optional_positive_float(val)
+        if val is not None:
+            return val
     return None
 
 
@@ -776,8 +778,9 @@ def compare_to_benchmark(
             records = []
         if records:
             val = getattr(records[0], col, None)
-            if val is not None and not (isinstance(val, float) and pd.isna(val)):
-                return float(val)
+            val = parse_optional_positive_float(val)
+            if val is not None:
+                return val
         return None
 
     if benchmark_gold:
@@ -845,8 +848,7 @@ def check_data_sources() -> dict[str, bool]:
         out["yfinance"] = not g.empty
     except Exception:
         pass
-
-    today = date.today()
+    today = utc_today()
     try:
         evds = _evds_fetch_turkey_cpi(today - timedelta(days=30), today)
         out["evds"] = evds is not None and not evds.empty

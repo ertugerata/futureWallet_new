@@ -20,6 +20,7 @@ from services.decision_service import get_decision
 from services.multi_asset_manager import AssetManager
 from services.pb import admin_create, get_client, pb_eq, pb_filter
 from services.price_service import get_price_on
+from services.utils import utc_today
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ ComparisonResult = dict[str, Any]
 def _default_price_fn(symbol: str, asset_type: str | None = None) -> float | None:
     """AssetManager veya price_service ile güncel fiyat."""
     atype = asset_type or guess_asset_type(symbol)
-    price = get_price_on(symbol, atype, date.today())
+    price = get_price_on(symbol, atype, utc_today())
     if price is not None:
         return price
     mgr = AssetManager()
@@ -70,7 +71,7 @@ def create_shadow_position(
         raise ValueError("decision geçersiz veya bu kullanıcıya ait değil")
 
     if entry_date is None:
-        entry_date = date.today()
+        entry_date = utc_today()
     if asset_type is None:
         asset_type = guess_asset_type(asset_symbol)
     if entry_price is None:
@@ -250,7 +251,7 @@ def what_if_scenario(
 ) -> dict[str, Any]:
     """Bir karar için 'Ne olurdu?' senaryosu."""
     if as_of is None:
-        as_of = date.today()
+        as_of = utc_today()
 
     dec = get_decision(decision_id)
     if dec is None:

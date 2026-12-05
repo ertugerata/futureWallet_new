@@ -183,6 +183,36 @@ def get_fx_rate_on(
     return None
 
 
+def get_fx_rates_in_range(
+    from_curr: Literal["USD", "TRY"],
+    to_curr: Literal["USD", "TRY"],
+    start_date: date,
+    end_date: date,
+    lookback_days: int = 4,
+) -> dict[date, Optional[float]]:
+    """Belirtilen tarih aralığında her gün için FX kurunu döner."""
+    if from_curr == to_curr:
+        delta = (end_date - start_date).days
+        return {start_date + timedelta(days=i): 1.0 for i in range(delta + 1)}
+
+    pair = "USDTRY=X"
+    delta = (end_date - start_date).days
+    result: dict[date, Optional[float]] = {}
+    for i in range(delta + 1):
+        d = start_date + timedelta(days=i)
+        rate = _get_price_on_native(pair, "forex", d, lookback_days)
+        if rate is not None:
+            if from_curr == "USD" and to_curr == "TRY":
+                result[d] = rate
+            elif from_curr == "TRY" and to_curr == "USD":
+                result[d] = 1.0 / rate
+            else:
+                result[d] = None
+        else:
+            result[d] = None
+    return result
+
+
 def get_prices_in_range(
     symbol: str,
     asset_type: str,
