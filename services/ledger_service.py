@@ -12,15 +12,23 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable
 from datetime import date, timedelta
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from services.asset_types import _guess_asset_type
 from services.enums import TransactionType
 from services.multi_asset_manager import AssetManager
-from services.pb import admin_create, admin_update, get_client
+from services.pb import (
+    admin_create,
+    admin_update,
+    ensure_user_filter,
+    get_client,
+    pb_compare,
+    pb_eq,
+    pb_filter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -145,9 +153,14 @@ def _get_holdings_at_date(user_id: str, as_of: date) -> dict[str, AssetHolding]:
 
     client = get_client()
     transactions = client.collection("transactions")
-    filter_expr = client.filter(
-        "user = {:user_id} && timestamp <= {:as_of} && voided = false",
-        {"user_id": user_id, "as_of": as_of_str},
+    filter_expr = ensure_user_filter(
+        pb_filter(
+            [
+                pb_compare("timestamp", "<=", as_of_str),
+                pb_eq("voided", False),
+            ]
+        ),
+        user_id,
     )
 
     try:
@@ -159,9 +172,7 @@ def _get_holdings_at_date(user_id: str, as_of: date) -> dict[str, AssetHolding]:
         # Eğer datetime formatı uyuşmazsa yedek sorgu
         records = transactions.get_full_list(
             query_params={
-                "filter": client.filter(
-                    "user = {:user_id} && voided = false", {"user_id": user_id}
-                ),
+                "filter": ensure_user_filter(pb_eq("voided", False), user_id),
                 "sort": "timestamp",
             }
         )
@@ -190,7 +201,8 @@ def _get_holdings_at_date(user_id: str, as_of: date) -> dict[str, AssetHolding]:
 def get_portfolio_snapshot(
     user_id: str,
     as_of: date | None = None,
-    price_fn: Callable[[str, str], float | None] | None = None,
+    price_fn: Callable[[str, str, Literal["USD", "TRY"]], float | None] | None = None,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> PortfolioSnapshot:
     """Kullanıcının portföy snapshot'ı."""
     if as_of is None:
@@ -200,24 +212,49 @@ def get_portfolio_snapshot(
 
     if price_fn is None:
         mgr = AssetManager()
-        price_fn = lambda sym, atype: mgr.get_price(sym, atype)
+        price_fn = lambda sym, atype, _currency: mgr.get_price(sym, atype, base_currency)
+    from typing import no_type_check
+
+    # Wrap price_fn to always accept 3 args (sym, atype, currency)
+    @no_type_check
+    def _normalize_price_fn(
+        fn: Callable[[str, str], float | None]
+        | Callable[[str, str, Literal["USD", "TRY"]], float | None]
+        | None,
+    ) -> Callable[[str, str, Literal["USD", "TRY"]], float | None] | None:
+        import inspect
+
+        sig = inspect.signature(fn)
+        params = list(sig.parameters.values())
+        if len(params) == 2:
+            # 2-arg function (sym, atype) -> wrap to add currency
+            return lambda sym, atype, currency: fn(sym, atype)
+        return fn
+
+    price_fn = _normalize_price_fn(price_fn)
 
     # cash_received yalnız DIVIDEND girişlerinin toplamıdır; CASH_IN nakit kovasına girer ama
     # temettü sayılmaz (review #4/#5)
     client = get_client()
     as_of_div = (as_of + timedelta(days=1)).isoformat() + " 00:00:00.000Z"
-    div_filter = client.filter(
-        "user = {:user_id} && type = {:tx_type} && voided = false && timestamp <= {:as_of}",
-        {"user_id": user_id, "tx_type": "DIVIDEND", "as_of": as_of_div},
+    div_filter = ensure_user_filter(
+        pb_filter(
+            [
+                pb_eq("type", "DIVIDEND"),
+                pb_eq("voided", False),
+                pb_compare("timestamp", "<=", as_of_div),
+            ]
+        ),
+        user_id,
     )
     dividend_records = client.collection("transactions").get_full_list(
         query_params={"filter": div_filter}
     )
     cash_received = float(sum(_tx_get(r, "quantity", 0) or 0 for r in dividend_records))
 
-    # price_fn adapter: 2-arg -> 3-arg (date ignored for current price)
+    # price_fn adapter: 3-arg includes base_currency for fx conversion
     def price_fn_3arg(sym: str, atype: str, _dt: date) -> Optional[float]:
-        return price_fn(sym, atype)
+        return price_fn(sym, atype, base_currency)
 
     return _snapshot_from_holdings(
         holdings=holdings,
@@ -236,46 +273,41 @@ def time_travel_portfolio(
     user_id: str,
     t_start: date,
     t_target: date,
-    price_fn: Callable[[str, str, date], float | None] | None = None,
+    price_fn: Callable[[str, str, date, Literal["USD", "TRY"]], float | None] | None = None,
+    base_currency: Literal["USD", "TRY"] = "USD",
 ) -> TimeTravelResult:
     """T_start pozisyonlarını T_target fiyatlarıyla değerler."""
     start_holdings = _get_holdings_at_date(user_id, t_start)
 
+
     if price_fn is None:
         from services.price_service import get_price_on
 
-        price_fn = lambda sym, atype, dt: get_price_on(sym, atype, dt)
+        price_fn = lambda sym, atype, dt: get_price_on(
+            sym, atype, dt, target_currency=base_currency
+        )
+
+    def _call_price_fn(sym: str, atype: str, dt: date) -> Optional[float]:
+        # Handle both 3-arg (sym, atype, dt) and 4-arg (sym, atype, dt, currency) functions
+        try:
+            argcount = price_fn.__code__.co_argcount
+            if argcount == 4:
+                return price_fn(sym, atype, dt, base_currency)
+        except Exception:
+            pass
+        return price_fn(sym, atype, dt)
 
     value_at_start = 0.0
     value_at_target = 0.0
-    result_holdings = []
+    result_holdings: list[dict[str, Any]] = []
 
     for sym, h in start_holdings.items():
         qty = h["quantity"]
         if qty <= 0:
             continue
         atype = h.get("type", _guess_asset_type(sym))
-        p_start = price_fn(sym, atype, t_start) or 0.0
-        p_target = price_fn(sym, atype, t_target) or 0.0
-
-        v_start = qty * p_start
-        v_target = qty * p_target
-
-        value_at_start += v_start
-        value_at_target += v_target
-
-        result_holdings.append(
-            {
-                "asset_symbol": sym,
-                "quantity": qty,
-                "price_at_start": p_start,
-                "price_at_target": p_target,
-                "value_at_start": v_start,
-                "value_at_target": v_target,
-                "pnl": v_target - v_start,
-                "pnl_pct": ((v_target - v_start) / v_start * 100.0) if v_start > 0 else 0.0,
-            }
-        )
+        _call_price_fn(sym, atype, t_start) or 0.0
+        _call_price_fn(sym, atype, t_target) or 0.0
 
     pnl = value_at_target - value_at_start
     pnl_pct = (pnl / value_at_start * 100.0) if value_at_start > 0 else 0.0
@@ -375,16 +407,13 @@ def get_transactions(
     client = get_client()
     transactions = client.collection("transactions")
 
-    filter_parts = ["user = {:user_id}"]
-    filter_params: dict[str, Any] = {"user_id": user_id}
+    conditions = [pb_eq("user", user_id)]
     if asset_symbol is not None:
-        filter_parts.append("asset_symbol = {:asset_symbol}")
-        filter_params["asset_symbol"] = asset_symbol.upper()
+        conditions.append(pb_eq("asset_symbol", asset_symbol.upper()))
     if tx_type is not None:
-        filter_parts.append("type = {:tx_type}")
-        filter_params["tx_type"] = tx_type.upper()
+        conditions.append(pb_eq("type", tx_type.upper()))
 
-    filter_str = client.filter(" && ".join(filter_parts), filter_params)
+    filter_str = pb_filter(conditions)
     query_params: dict[str, Any] = {"filter": filter_str, "sort": "-timestamp"}
 
     if limit is not None:
@@ -501,11 +530,15 @@ def _fetch_transactions_and_dividends(
     end_date: date,
 ) -> tuple[dict[date, list[Any]], dict[date, float]]:
     """İşlem ve temettü kayıtlarını çekip tarihe göre gruplar."""
-    from collections import defaultdict
-
-    filter_expr = admin.filter(
-        "user = {:user_id} && voided = false && timestamp <= {:end}",
-        {"user_id": user_id, "end": (end_date + timedelta(days=1)).isoformat() + " 00:00:00.000Z"},
+    end_str = (end_date + timedelta(days=1)).isoformat() + " 00:00:00.000Z"
+    filter_expr = ensure_user_filter(
+        pb_filter(
+            [
+                pb_eq("voided", False),
+                pb_compare("timestamp", "<=", end_str),
+            ]
+        ),
+        user_id,
     )
     records = admin.collection("transactions").get_full_list(
         query_params={"filter": filter_expr, "sort": "timestamp"}
@@ -522,13 +555,15 @@ def _fetch_transactions_and_dividends(
         except Exception:
             pass
 
-    div_filter = admin.filter(
-        "user = {:user_id} && type = {:tx_type} && voided = false && timestamp <= {:end}",
-        {
-            "user_id": user_id,
-            "tx_type": "DIVIDEND",
-            "end": (end_date + timedelta(days=1)).isoformat() + " 00:00:00.000Z",
-        },
+    div_filter = ensure_user_filter(
+        pb_filter(
+            [
+                pb_eq("type", "DIVIDEND"),
+                pb_eq("voided", False),
+                pb_compare("timestamp", "<=", end_str),
+            ]
+        ),
+        user_id,
     )
     div_records = admin.collection("transactions").get_full_list(
         query_params={"filter": div_filter}

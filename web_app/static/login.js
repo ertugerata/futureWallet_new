@@ -1,7 +1,6 @@
-/* FutureWallet giriş ekranı — PB auth-with-password → sessionStorage.pb_token */
+/* FutureWallet giriş ekranı — /api/auth/login → HttpOnly cookie (fw_session) */
 (function () {
   'use strict';
-  var PB_BASE = (document.querySelector('meta[name="pb-base"]') || {}).content || '';
   var form = document.getElementById('loginForm');
   var errEl = document.getElementById('loginError');
   var btn = document.getElementById('btnLogin');
@@ -9,12 +8,13 @@
   form.addEventListener('submit', async function (e) {
     e.preventDefault();
     btn.disabled = true;
-    btn.textContent = 'Girişiliyor…';
+    btn.textContent = 'Giriş yapılıyor…';
     errEl.hidden = true;
     try {
-      var res = await fetch(PB_BASE + '/api/collections/users/auth-with-password', {
+      var res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({
           identity: document.getElementById('email').value.trim(),
           password: document.getElementById('password').value,
@@ -22,10 +22,9 @@
       });
       if (!res.ok) {
         var detail = await res.json().catch(function () { return {}; });
-        throw new Error(detail.message || ('HTTP ' + res.status));
+        throw new Error(detail.detail || detail.message || ('HTTP ' + res.status));
       }
-      var data = await res.json();
-      sessionStorage.setItem('pb_token', data.token);
+      // Cookie tarayıcı tarafından otomatik saklanır (HttpOnly)
       window.location.href = '/web/';
     } catch (err) {
       errEl.textContent = 'Giriş başarısız: ' + err.message;

@@ -28,6 +28,14 @@ ALLOWED_ORIGINS: str = environ.get("ALLOWED_ORIGINS", "")
 #   - Boş → middleware eklenmez.
 ALLOWED_HOSTS: str = environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1")
 
+# ---------------------------------------------------------------------------
+# Proxy Güvenliği (Prompt 3)
+# ---------------------------------------------------------------------------
+# TRUSTED_PROXIES: Güvenilen proxy IP/CIDR listesi (virgülle ayrılmış).
+#   - X-Forwarded-For başlığı yalnızca istek bu IP'lerden geliyorsa güvenilir sayılır.
+#   - Varsayılan: localhost (geliştirme). Production'da ters proxy IP'si eklenmeli.
+#   - Boş → X-Forwarded-For tamamen yoksayılır.
+TRUSTED_PROXIES: str = environ.get("TRUSTED_PROXIES", "127.0.0.1,::1")
 
 # ---------------------------------------------------------------------------
 # PocketBase (Sprint 1.2 – PB geçişi)
@@ -108,3 +116,6 @@ APP_HOST: str = environ.get("APP_HOST", "127.0.0.1")
 
 # APP_PORT: FastAPI portu. Varsayılan 8000.
 APP_PORT: int = int(environ.get("APP_PORT", "8000"))
+# APP_ENV: Uygulama ortamı (development|production|staging).
+#   - Cookie Secure flag'i development'ta false, production'da true olur.
+APP_ENV: str = environ.get("APP_ENV", "development")

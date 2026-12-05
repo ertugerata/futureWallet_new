@@ -1,0 +1,17 @@
+# Development override for PocketBase direct access
+# Copy to docker-compose.override.yml to enable host access to PocketBase
+#
+# Usage: cp docker-compose.override.yml.example docker-compose.override.yml
+# Then: docker-compose up
+
+services:
+  pocketbase:
+    ports:
+      - "127.0.0.1:8090:8090"
+    # Override PUBLIC_URL for browser access
+    environment:
+      - PB_ALLOWED_ORIGINS=http://127.0.0.1:8000,http://localhost:8000
+
+  futurewallet:
+    environment:
+      - POCKETBASE_PUBLIC_URL=http://127.0.0.1:8090

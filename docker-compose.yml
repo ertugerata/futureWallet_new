@@ -4,8 +4,8 @@ services:
       context: .
       dockerfile: ./docker/pocketbase/Dockerfile
     container_name: futurewallet-pb
-    ports:
-      - "127.0.0.1:8080:8090"
+    expose:
+      - "8090"
     volumes:
       - pb_data:/pb_data
     restart: unless-stopped
@@ -31,7 +31,7 @@ services:
       - "127.0.0.1:8000:8000"
     environment:
       - POCKETBASE_URL=http://pocketbase:8090
-      - POCKETBASE_PUBLIC_URL=${POCKETBASE_PUBLIC_URL:-http://127.0.0.1:8080}
+      - POCKETBASE_PUBLIC_URL=${POCKETBASE_PUBLIC_URL:-http://pocketbase:8090}
       - POCKETBASE_EMAIL=${POCKETBASE_EMAIL:?required}
       - POCKETBASE_PASSWORD=${POCKETBASE_PASSWORD:?required}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}

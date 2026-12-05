@@ -36,16 +36,8 @@ function badge(label) {
   return b;
 }
 
-/* ── auth + istek katmanı (P14/P6: PB JWT) ───────────────────────── */
-function authHeaders() {
-  const h = { 'Content-Type': 'application/json' };
-  const t = sessionStorage.getItem('pb_token');
-  if (t) h['Authorization'] = 'Bearer ' + t;
-  return h;
-}
-
+/* ── auth + istek katmanı (Prompt 3: HttpOnly cookie) ───────────────── */
 function toLogin() {
-  sessionStorage.removeItem('pb_token');
   window.location.href = '/web/login';
 }
 
@@ -56,7 +48,8 @@ async function api(path, opts = {}) {
   }
   const res = await fetch(u.toString(), {
     method: opts.method || 'GET',
-    headers: authHeaders(),
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
     body: opts.body != null ? JSON.stringify(opts.body) : undefined,
   });
   if (res.status === 401) {
@@ -72,36 +65,18 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
-async function refreshToken() {
-  const t = sessionStorage.getItem('pb_token');
-  if (!t) { toLogin(); return false; }
-  try {
-    const res = await fetch(PB_BASE + '/api/collections/users/auth-refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: t },
-      body: JSON.stringify({}),
-    });
-    if (!res.ok) { toLogin(); return false; }
-    const data = await res.json();
-    if (data.token) sessionStorage.setItem('pb_token', data.token);
-    return true;
-  } catch (e) {
-    // PB erişilemez (ağ): API kendi doğrulamasını yapar, devam et
-    console.warn('auth-refresh denendi, erişilemedi:', e.message);
-    return true;
-  }
-}
-
 /* ── health ──────────────────────────────────────────────────────── */
 async function checkHealth() {
   const pulse = $('#healthPulse');
   const label = $('#healthLabel');
   try {
-    const r = await fetch(API + '/health');
-    if (r.ok) { pulse.className = 'pulse ok'; label.textContent = 'API: online'; }
-    else { pulse.className = 'pulse fail'; label.textContent = 'API: hata'; }
+    const res = await fetch('/health', { credentials: 'same-origin' });
+    const ok = res.ok;
+    pulse.className = 'pulse ' + (ok ? 'ok' : 'down');
+    label.textContent = ok ? 'Sağlıklı' : 'PB erişilemiyor';
   } catch (e) {
-    pulse.className = 'pulse fail'; label.textContent = 'API: erişilemez';
+    pulse.className = 'pulse down';
+    label.textContent = 'PB erişilemiyor';
   }
 }
 

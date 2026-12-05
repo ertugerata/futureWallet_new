@@ -41,6 +41,21 @@ def base_currency(symbol: str) -> str:
     return "USD"
 
 
+from typing import Literal
+
+
+def get_asset_currency(symbol: str) -> Literal["TRY", "USD"]:
+    """Varlığın doğal para birimini döndürür.
+
+    - BIST hisseleri (.IS) ve TRY nakit → TRY
+    - ABD hisseleri, kripto, emtia, forex, USD nakit → USD
+    """
+    up = (symbol or "").upper()
+    if up in ("TRY", "TL") or guess_asset_type(up) == "stock_tr":
+        return "TRY"
+    return "USD"
+
+
 def infer_portfolio_currency(symbols: Sequence[str]) -> str:
     """Sepetin gösterim para birimi: USD çoğunlukta ise USD; eşitlik veya boş küme TRY.
 

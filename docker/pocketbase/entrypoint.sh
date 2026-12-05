@@ -13,6 +13,9 @@ echo "Applying PocketBase migrations..."
 if [ -n "$POCKETBASE_EMAIL" ] && [ -n "$POCKETBASE_PASSWORD" ]; then
   echo "Upserting PocketBase superuser: $POCKETBASE_EMAIL..."
   ./pocketbase superuser upsert "$POCKETBASE_EMAIL" "$POCKETBASE_PASSWORD" --dir "$PB_DATA_DIR"
+  # Unset credentials to prevent leakage in logs/ps
+  unset POCKETBASE_EMAIL
+  unset POCKETBASE_PASSWORD
 fi
 
 # CORS origins (env: PB_ALLOWED_ORIGINS, default: http://127.0.0.1:8000,http://localhost:8000)

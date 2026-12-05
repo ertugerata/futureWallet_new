@@ -18,7 +18,7 @@ from typing import Any
 from services.asset_types import guess_asset_type
 from services.decision_service import get_decision
 from services.multi_asset_manager import AssetManager
-from services.pb import admin_create, get_client
+from services.pb import admin_create, get_client, pb_eq, pb_filter
 from services.price_service import get_price_on
 
 logger = logging.getLogger(__name__)
@@ -121,21 +121,17 @@ def get_shadow_positions(
     client = get_client()
     sp_coll = client.collection("shadow_portfolios")
 
-    filters: list[str] = []
-    filter_params: dict[str, Any] = {}
+    conditions = []
     if user_id:
-        filters.append("user = {:user_id}")
-        filter_params["user_id"] = user_id
+        conditions.append(pb_eq("user", user_id))
     if decision_id:
-        filters.append("decision = {:decision_id}")
-        filter_params["decision_id"] = decision_id
+        conditions.append(pb_eq("decision", decision_id))
     if asset_symbol:
-        filters.append("asset_symbol = {:asset_symbol}")
-        filter_params["asset_symbol"] = asset_symbol.upper()
+        conditions.append(pb_eq("asset_symbol", asset_symbol.upper()))
 
     query_params: dict[str, Any] = {}
-    if filters:
-        query_params["filter"] = client.filter(" && ".join(filters), filter_params)
+    if conditions:
+        query_params["filter"] = pb_filter(conditions)
 
     try:
         records = sp_coll.get_full_list(query_params=query_params)

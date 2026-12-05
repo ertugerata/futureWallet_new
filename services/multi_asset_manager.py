@@ -4,6 +4,7 @@ Kripto + Borsa + Emtia + Forex varlıklarını yönetir
 """
 
 from datetime import datetime, timedelta
+from typing import Literal
 
 import ccxt
 import pandas as pd
@@ -24,7 +25,9 @@ class AssetManager:
     def __init__(self):
         self.exchange = ccxt.binance()
 
-    def get_price(self, symbol: str, asset_type: str) -> float:
+    def get_price(
+        self, symbol: str, asset_type: str, base_currency: Literal["USD", "TRY"] = "USD"
+    ) -> float:
         """
         Varlık türüne göre güncel fiyat çeker
 
@@ -43,18 +46,32 @@ class AssetManager:
                 # Binance REST API bazen TR'den bloklanabilir veya hata verebilir
                 try:
                     ticker = self.exchange.fetch_ticker(f"{symbol}/USDT")
-                    return ticker["last"]
+                    price_usd = ticker["last"]
                 except Exception:
                     # Fallback to yfinance if ccxt fails (e.g. BTC-USD)
-                    # print(f"CCXT Error ({symbol}): {e}, trying yfinance...")
-                    return self._get_yfinance_price(f"{symbol}-USD")
+                    price_usd = self._get_yfinance_price(f"{symbol}-USD")
 
             elif config["source"] == "yfinance":
                 # Borsa/Emtia/Forex için Yahoo Finance
                 full_symbol = f"{symbol}{config['prefix']}"
-                return self._get_yfinance_price(full_symbol)
+                price_usd = self._get_yfinance_price(full_symbol)
 
-            return None
+            else:
+                return None
+
+            # FX dönüşümü: price_usd -> base_currency
+            if base_currency == "USD":
+                return price_usd
+            elif base_currency == "TRY":
+                # USD -> TRY dönüşümü (anlık kur için price_service kullan)
+                from datetime import date
+
+                from services.price_service import get_fx_rate_on
+
+                fx = get_fx_rate_on("USD", "TRY", date.today())
+                if fx and fx > 0:
+                    return price_usd * fx
+            return price_usd
 
         except Exception as e:
             print(f"Fiyat çekme hatası ({symbol}): {e}")

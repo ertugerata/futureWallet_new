@@ -29,7 +29,17 @@ from services.enums import (
     STATUS_ALLOWED,
 )
 from services.multi_asset_manager import AssetManager
-from services.pb import admin_create, admin_delete, admin_update, get_admin_client, get_client
+from services.pb import (
+    admin_create,
+    admin_delete,
+    admin_update,
+    ensure_user_filter,
+    get_admin_client,
+    get_client,
+    pb_compare,
+    pb_eq,
+    pb_filter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -145,33 +155,25 @@ def list_decisions(
     client = get_client()
     decisions = client.collection("decisions")
 
-    filter_parts: list[str] = []
-    filter_params: dict[str, Any] = {}
+    conditions = []
     if user_id:
-        filter_parts.append("user = {:user_id}")
-        filter_params["user_id"] = user_id
+        conditions.append(pb_eq("user", user_id))
     if status is not None:
-        filter_parts.append("status = {:status}")
-        filter_params["status"] = status.upper()
+        conditions.append(pb_eq("status", status.upper()))
     if sentiment is not None:
-        filter_parts.append("sentiment = {:sentiment}")
-        filter_params["sentiment"] = sentiment.upper()
+        conditions.append(pb_eq("sentiment", sentiment.upper()))
     if asset_symbol is not None:
-        filter_parts.append("asset_symbol = {:asset_symbol}")
-        filter_params["asset_symbol"] = asset_symbol.upper()
+        conditions.append(pb_eq("asset_symbol", asset_symbol.upper()))
     if action is not None:
-        filter_parts.append("action = {:action}")
-        filter_params["action"] = action.upper()
+        conditions.append(pb_eq("action", action.upper()))
     if target_date_from is not None:
-        filter_parts.append("target_date >= {:target_date_from}")
-        filter_params["target_date_from"] = target_date_from.isoformat()
+        conditions.append(pb_compare("target_date", ">=", target_date_from.isoformat()))
     if target_date_to is not None:
-        filter_parts.append("target_date <= {:target_date_to}")
-        filter_params["target_date_to"] = target_date_to.isoformat()
+        conditions.append(pb_compare("target_date", "<=", target_date_to.isoformat()))
 
     query_params: dict[str, Any] = {}
-    if filter_parts:
-        query_params["filter"] = client.filter(" && ".join(filter_parts), filter_params)
+    if conditions:
+        query_params["filter"] = pb_filter(conditions)
 
     sort = "-created" if order_by_date_desc else "+created"
     query_params["sort"] = sort
@@ -276,11 +278,10 @@ def decision_to_dict(record) -> dict:
 def get_sentiment_summary(user_id: str | None = None) -> dict[str, int]:
     """Her sentiment tag'ına göre karar sayıları."""
     client = get_client()
-    decisions = client.collection("decisions")
     query_params: dict[str, Any] = {}
     if user_id:
-        query_params["filter"] = client.filter("user = {:user_id}", {"user_id": user_id})
-    records = decisions.get_full_list(query_params=query_params)
+        query_params["filter"] = pb_eq("user", user_id)
+    records = client.collection("decisions").get_full_list(query_params=query_params)
     out = {s: 0 for s in SENTIMENT_ALLOWED}
     for rec in records:
         s = getattr(rec, "sentiment", None)
@@ -300,7 +301,7 @@ def get_status_summary(user_id: str | None = None) -> dict[str, int]:
     decisions = client.collection("decisions")
     query_params: dict[str, Any] = {}
     if user_id:
-        query_params["filter"] = client.filter("user = {:user_id}", {"user_id": user_id})
+        query_params["filter"] = pb_eq("user", user_id)
     records = decisions.get_full_list(query_params=query_params)
     out = {s: 0 for s in STATUS_ALLOWED}
     for rec in records:
@@ -321,7 +322,7 @@ def delete_decision(user_id: str, decision_id: str) -> bool:
         # Önce bağlı gölge pozisyonları sil (admin client ile)
         admin = get_admin_client()
         shadows = admin.collection("shadow_portfolios").get_full_list(
-            query_params={"filter": f"decision = '{decision_id}'"}
+            query_params={"filter": ensure_user_filter(pb_eq("decision", decision_id), user_id)}
         )
         for sp in shadows:
             if getattr(sp, "user", None) == user_id:

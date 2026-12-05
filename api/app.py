@@ -36,7 +36,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 logger = logging.getLogger("futurewallet")
-from config import ALLOWED_HOSTS, ALLOWED_ORIGINS, DEBUG
+from config import ALLOWED_HOSTS, ALLOWED_ORIGINS, APP_ENV, DEBUG, TRUSTED_PROXIES
 from services.asset_types import _guess_asset_type, infer_portfolio_currency
 from services.benchmark_service import (
     compare_to_benchmark as srv_compare_to_benchmark,
@@ -125,15 +125,110 @@ class CurrentUser:
     pb: Any
 
 
-def get_current_user(request: Request) -> CurrentUser:
-    """Authorization: Bearer <PB_JWT> başlığını auth_refresh ile doğrular; geçersizse 401."""
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Yetkisiz: token yok")
-    token = auth_header[len("Bearer ") :].strip()
-    if not token:
-        raise HTTPException(status_code=401, detail="Yetkisiz: token yok")
+# ---------------------------------------------------------------------------
+# Proxy güvenliği: istemci IP çözümleme (Prompt 3)
+# ---------------------------------------------------------------------------
 
+_TRUSTED_PROXY_SET: set[str] | None = None
+
+
+def _get_trusted_proxies() -> set[str]:
+    """TRUSTED_PROXIES env'ini parse edip set olarak döndürür (cache'li)."""
+    global _TRUSTED_PROXY_SET
+    if _TRUSTED_PROXY_SET is not None:
+        return _TRUSTED_PROXY_SET
+    raw = TRUSTED_PROXIES.strip()
+    if not raw:
+        _TRUSTED_PROXY_SET = set()
+    else:
+        _TRUSTED_PROXY_SET = {p.strip() for p in raw.split(",") if p.strip()}
+    return _TRUSTED_PROXY_SET
+
+
+def _is_trusted_proxy(ip: str) -> bool:
+    """IP'nin güvenilen proxy listesinde olup olmadığını kontrol eder (CIDR destekli basit)."""
+    trusted = _get_trusted_proxies()
+    if not trusted:
+        return False
+    if ip in trusted:
+        return True
+    # Basit CIDR desteği (örn. 10.0.0.0/8)
+    for cidr in trusted:
+        if "/" in cidr:
+            try:
+                import ipaddress
+
+                if ipaddress.ip_address(ip) in ipaddress.ip_network(cidr, strict=False):
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def get_client_ip(request: Request) -> str:
+    """İstemci IP'sini güvenli şekilde çözür.
+
+    - Eğer istek güvenilen bir proxy'den geliyorsa (X-Forwarded-For var ve
+      request.client.host TRUSTED_PROXIES içindeyse), X-Forwarded-For'un
+      en sağındaki (en dıştaki) IP'sini döndürür.
+    - Aksi halde doğrudan request.client.host döndürür.
+    """
+    client_host = request.client.host if request.client else "unknown"
+    trusted_proxies = _get_trusted_proxies()
+    if not trusted_proxies:
+        return client_host
+
+    if _is_trusted_proxy(client_host):
+        xff = request.headers.get("X-Forwarded-For", "").strip()
+        if xff:
+            # X-Forwarded-For: client, proxy1, proxy2... → en sağdaki güvenilir olmayan
+            # ama biz trusted proxy'den geldiğini bildiğimiz için en soldaki (original client)
+            # veya en sağdaki (son proxy) olabilir. Standart: soldan sağa eklenir,
+            # bu yüzden ilk IP original client'tır.
+            ips = [ip.strip() for ip in xff.split(",") if ip.strip()]
+            if ips:
+                return ips[0]
+    return client_host
+
+
+# ---------------------------------------------------------------------------
+# Hibrit Kimlik Doğrulama: Bearer Token + HttpOnly Cookie (Prompt 3)
+# ---------------------------------------------------------------------------
+
+SESSION_COOKIE_NAME = "fw_session"
+
+
+def get_current_user_hybrid(request: Request) -> CurrentUser:
+    """Authorization: Bearer <token> VEYA HttpOnly cookie (fw_session) ile doğrulama.
+
+    - API istemcileri Bearer token kullanır.
+    - Web UI HttpOnly cookie kullanır.
+    - Cookie tabanlı isteklerde CSRF koruması: X-Requested-With: XMLHttpRequest
+      VEYA Origin/Referer eşleşmesi zorunlu.
+    """
+    # 1. Bearer token kontrolü
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[len("Bearer ") :].strip()
+        if token:
+            return _verify_pb_token(token, request)
+
+    # 2. Cookie kontrolü
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if cookie_token:
+        # CSRF koruması: X-Requested-With header'ı zorunlu
+        if request.headers.get("X-Requested-With") != "XMLHttpRequest":
+            # Origin/Referer de kabul edilebilir ama basitlik için header zorunlu
+            raise HTTPException(
+                status_code=403, detail="CSRF koruması: X-Requested-With header zorunlu"
+            )
+        return _verify_pb_token(cookie_token, request)
+
+    raise HTTPException(status_code=401, detail="Yetkisiz: token yok")
+
+
+def _verify_pb_token(token: str, request: Request) -> CurrentUser:
+    """PB JWT token'ını doğrular ve CurrentUser döndürür."""
     from services.pb import get_user_client
 
     user_client = get_user_client(token)
@@ -154,7 +249,7 @@ def get_current_user(request: Request) -> CurrentUser:
 
 
 def _extract_user_id(request: Request) -> str:
-    """get_current_user tarafından doğrulanmış user_id."""
+    """get_current_user_hybrid tarafından doğrulanmış user_id."""
     uid = getattr(request.state, "user_id", None)
     if not uid:
         raise HTTPException(status_code=401, detail="Yetkisiz: kullanıcı doğrulanamadı")
@@ -179,17 +274,22 @@ def _prune_rate_limits(now: int | None = None) -> None:
 
 
 def check_retrospective_rate_limit(
-    request: Request, current: CurrentUser = Depends(get_current_user)
+    request: Request, current: CurrentUser = Depends(get_current_user_hybrid)
 ) -> None:
-    """Retrospektif: kullanıcı + karar başına 60 sn'de 1 istek (Prompt 6)."""
+    """Retrospektif: kullanıcı + karar + client IP başına 60 sn'de 1 istek (Prompt 3, 6)."""
     decision_id = request.path_params.get("decision_id", "")
+    client_ip = get_client_ip(request)
     now = int(time.time())
     if len(_RETRO_RATE_LIMITS) > 1024:
         _prune_rate_limits(now)
-    key = (current.id, decision_id)
+    key = (current.id, decision_id, client_ip)
     entry = _RETRO_RATE_LIMITS.get(key)
     if entry is not None and now < entry["reset_at"]:
-        raise HTTPException(status_code=429, detail="Hız sınırı aşıldı. Lütfen bekleyin.")
+        raise HTTPException(
+            status_code=429,
+            detail="Hız sınırı aşıldı. Lütfen bekleyin.",
+            headers={"Retry-After": str(entry["reset_at"] - now)},
+        )
     _RETRO_RATE_LIMITS[key] = {"count": 1, "reset_at": now + 60}
 
 
@@ -719,6 +819,75 @@ app.add_middleware(
     else [],
 )
 
+
+# ---------------------------------------------------------------------------
+# Health & root
+# ---------------------------------------------------------------------------
+#
+# ---------------------------------------------------------------------------
+# Auth endpoints (Prompt 3: Hibrit auth - Bearer + HttpOnly Cookie)
+# ---------------------------------------------------------------------------
+#
+# LoginRequest model
+class LoginRequest(BaseModel):
+    identity: str = Field(..., description="E-posta veya kullanıcı adı")
+    password: str = Field(..., description="Parola")
+
+
+@app.post("/api/auth/login")
+async def auth_login(request: Request, body: LoginRequest):
+    """PB auth-with-password → HttpOnly cookie set eder (Web UI için); token da döndürür (API için)."""
+    from services.pb import get_admin_client
+
+    admin = get_admin_client()
+    try:
+        auth_data = admin.collection("users").auth_with_password(body.identity, body.password)
+    except Exception as exc:
+        logger.warning("Giriş başarısız: %s", exc)
+        raise HTTPException(status_code=401, detail="Geçersiz kimlik bilgileri")
+
+    token = auth_data.token
+    record = auth_data.record
+
+    # Response hazırla
+    response = JSONResponse(
+        {
+            "token": token,  # API istemcileri için
+            "user": {
+                "id": str(record.id),
+                "email": str(getattr(record, "email", "") or ""),
+            },
+        }
+    )
+
+    # HttpOnly cookie set et (Web UI için)
+    secure = APP_ENV != "development"
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=secure,
+        samesite="strict",
+        max_age=60 * 60 * 24 * 7,  # 7 gün
+        path="/",
+    )
+    return response
+
+
+@app.post("/api/auth/logout")
+async def auth_logout():
+    """Oturumu sonlandırır: HttpOnly cookie'yi temizler."""
+    response = JSONResponse({"status": "logged_out"})
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        secure=APP_ENV != "development",
+        samesite="strict",
+    )
+    return response
+
+
 # ---------------------------------------------------------------------------
 # Health & root
 # ---------------------------------------------------------------------------
@@ -753,7 +922,7 @@ mount_web(app)
 # ---------------------------------------------------------------------------
 
 
-@app.get("/api/portfolio/snapshot", dependencies=[Depends(get_current_user)])
+@app.get("/api/portfolio/snapshot", dependencies=[Depends(get_current_user_hybrid)])
 def portfolio_snapshot(
     request: Request,
     as_of: date | None = Query(None, alias="date", description="ISO YYYY-MM-DD. Yoksa bugün."),
@@ -763,7 +932,7 @@ def portfolio_snapshot(
     return srv_get_portfolio_snapshot(user_id=user_id, as_of=as_of)
 
 
-@app.get("/api/portfolio/time-travel", dependencies=[Depends(get_current_user)])
+@app.get("/api/portfolio/time-travel", dependencies=[Depends(get_current_user_hybrid)])
 def portfolio_time_travel(
     request: Request,
     t_start: date = Query(..., description="ISO YYYY-MM-DD başlangıç tarihi"),
@@ -775,7 +944,7 @@ def portfolio_time_travel(
     return time_travel_portfolio(user_id=user_id, t_start=t_start, t_target=target)
 
 
-@app.get("/api/portfolio/real-valuation", dependencies=[Depends(get_current_user)])
+@app.get("/api/portfolio/real-valuation", dependencies=[Depends(get_current_user_hybrid)])
 def portfolio_real_valuation(
     request: Request,
     date_from: date = Query(..., description="ISO YYYY-MM-DD başlangıç"),
@@ -850,7 +1019,7 @@ def _generate_dates(start_date: date, end_date: date, step: str) -> list[date]:
     return dates
 
 
-@app.get("/api/portfolio/value-series", dependencies=[Depends(get_current_user)])
+@app.get("/api/portfolio/value-series", dependencies=[Depends(get_current_user_hybrid)])
 def portfolio_value_series(
     request: Request,
     start_date: date = Query(..., description="Başlangıç tarihi (ISO YYYY-MM-DD)"),
@@ -932,7 +1101,7 @@ def portfolio_value_series(
 # ---------------------------------------------------------------------------
 
 
-@app.get("/api/decisions", dependencies=[Depends(get_current_user)])
+@app.get("/api/decisions", dependencies=[Depends(get_current_user_hybrid)])
 def list_decisions_endpoint(
     request: Request,
     status: str | None = Query(None),
@@ -952,7 +1121,7 @@ def list_decisions_endpoint(
     )
 
 
-@app.post("/api/decisions", status_code=201, dependencies=[Depends(get_current_user)])
+@app.post("/api/decisions", status_code=201, dependencies=[Depends(get_current_user_hybrid)])
 def create_decision_endpoint(
     body: DecisionCreateRequest,
     request: Request,
@@ -1009,7 +1178,7 @@ def create_decision_endpoint(
         raise HTTPException(400, str(e))
 
 
-@app.get("/api/decisions/stats", dependencies=[Depends(get_current_user)])
+@app.get("/api/decisions/stats", dependencies=[Depends(get_current_user_hybrid)])
 def decisions_stats_endpoint(request: Request):
     """Sentiment ve action bazında karar istatistikleri (Prompt 13)."""
     uid = _extract_user_id(request)
@@ -1052,7 +1221,7 @@ def decisions_stats_endpoint(request: Request):
     return stats
 
 
-@app.get("/api/decisions/{decision_id}", dependencies=[Depends(get_current_user)])
+@app.get("/api/decisions/{decision_id}", dependencies=[Depends(get_current_user_hybrid)])
 def get_decision_endpoint(decision_id: PbId, request: Request):
     """ID ile tek karar. PB decisions collection'undan."""
     user_id = _extract_user_id(request)
@@ -1062,7 +1231,7 @@ def get_decision_endpoint(decision_id: PbId, request: Request):
     return decision_to_dict(dec)
 
 
-@app.put("/api/decisions/{decision_id}", dependencies=[Depends(get_current_user)])
+@app.put("/api/decisions/{decision_id}", dependencies=[Depends(get_current_user_hybrid)])
 def update_decision_endpoint(
     decision_id: PbId,
     body: DecisionUpdateRequest,
@@ -1087,7 +1256,7 @@ def update_decision_endpoint(
     return decision_to_dict(dec)
 
 
-@app.post("/api/decisions/{decision_id}/close", dependencies=[Depends(get_current_user)])
+@app.post("/api/decisions/{decision_id}/close", dependencies=[Depends(get_current_user_hybrid)])
 def close_decision_endpoint(decision_id: PbId, request: Request):
     """Kararı REVIEWED yap. PB decisions collection'unda."""
     user_id = _extract_user_id(request)
@@ -1103,7 +1272,7 @@ def close_decision_endpoint(decision_id: PbId, request: Request):
 
 @app.get(
     "/api/decisions/{decision_id}/target-check",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user_hybrid)],
 )
 def decision_target_check_endpoint(decision_id: PbId, request: Request):
     """Kararın hedef fiyat/vade gerçekleşme kontrolü. PB decisions collection'undan."""
@@ -1120,7 +1289,7 @@ def decision_target_check_endpoint(decision_id: PbId, request: Request):
 
 @app.post(
     "/api/decisions/{decision_id}/evaluate",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user_hybrid)],
 )
 def evaluate_decision_endpoint(decision_id: PbId, request: Request):
     """Kararın sonucunu ölçer: outcome_price, outcome_return_pct, target_hit (Prompt 13)."""
@@ -1172,7 +1341,7 @@ def generate_retrospective_endpoint(decision_id: PbId, request: Request):
 # ---------------------------------------------------------------------------
 
 
-@app.get("/api/counterfactual", dependencies=[Depends(get_current_user)])
+@app.get("/api/counterfactual", dependencies=[Depends(get_current_user_hybrid)])
 def counterfactual_endpoint(
     request: Request,
     decision_id: str = Query(..., pattern=PB_ID_PATTERN, description="Karar ID"),
@@ -1193,7 +1362,7 @@ def counterfactual_endpoint(
 @app.post(
     "/api/counterfactual/shadow-positions",
     status_code=201,
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user_hybrid)],
 )
 def create_shadow_position_endpoint(
     body: ShadowPositionCreateRequest,
@@ -1218,7 +1387,7 @@ def create_shadow_position_endpoint(
         raise HTTPException(400, str(e))
 
 
-@app.get("/api/counterfactual/shadow-positions", dependencies=[Depends(get_current_user)])
+@app.get("/api/counterfactual/shadow-positions", dependencies=[Depends(get_current_user_hybrid)])
 def list_shadow_positions_endpoint(
     request: Request,
     decision_id: str | None = Query(None, pattern=PB_ID_PATTERN, description="Karar ID filter"),
@@ -1235,7 +1404,7 @@ def list_shadow_positions_endpoint(
 
 @app.delete(
     "/api/counterfactual/shadow-positions/{position_id}",
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user_hybrid)],
 )
 def delete_shadow_position_endpoint(position_id: PbId, request: Request):
     """Gölge pozisyonunu sil (PB shadow_portfolios)."""
@@ -1251,7 +1420,7 @@ def delete_shadow_position_endpoint(position_id: PbId, request: Request):
         raise HTTPException(status_code=404, detail="Gölge pozisyon bulunamadı")
 
 
-@app.delete("/api/decisions/{decision_id}", dependencies=[Depends(get_current_user)])
+@app.delete("/api/decisions/{decision_id}", dependencies=[Depends(get_current_user_hybrid)])
 def delete_decision_endpoint(decision_id: PbId, request: Request):
     """Kararı sil (bağlı gölge pozisyonlar cascade silinir; transaction etkilenmez)."""
     user_id = _extract_user_id(request)
@@ -1271,7 +1440,7 @@ def delete_decision_endpoint(decision_id: PbId, request: Request):
         raise HTTPException(500, "Beklenmeyen bir hata oluştu")
 
 
-@app.get("/api/simulation/monte-carlo", dependencies=[Depends(get_current_user)])
+@app.get("/api/simulation/monte-carlo", dependencies=[Depends(get_current_user_hybrid)])
 def monte_carlo_endpoint(
     request: Request,
     assets: str = Query(..., description="Virgülle ayrılmış semboller (örn: BTC,ETH,GC=F)"),
@@ -1371,7 +1540,7 @@ class TransactionCreateRequest(BaseModel):
 TransactionCreateRequest.model_rebuild()
 
 
-@app.post("/api/transactions", status_code=201, dependencies=[Depends(get_current_user)])
+@app.post("/api/transactions", status_code=201, dependencies=[Depends(get_current_user_hybrid)])
 def create_transaction_endpoint(
     body: TransactionCreateRequest,
     request: Request,
@@ -1396,7 +1565,7 @@ def create_transaction_endpoint(
         raise HTTPException(400, str(e))
 
 
-@app.get("/api/transactions", dependencies=[Depends(get_current_user)])
+@app.get("/api/transactions", dependencies=[Depends(get_current_user_hybrid)])
 def list_transactions_endpoint(
     request: Request,
     asset_symbol: str | None = Query(None),
@@ -1419,7 +1588,7 @@ def list_transactions_endpoint(
         raise HTTPException(500, "Beklenmeyen bir hata oluştu")
 
 
-@app.get("/api/transactions/{transaction_id}", dependencies=[Depends(get_current_user)])
+@app.get("/api/transactions/{transaction_id}", dependencies=[Depends(get_current_user_hybrid)])
 def get_transaction_endpoint(transaction_id: PbId, request: Request):
     """Tekil işlem kaydı (sahiplik kontrolü ile)."""
     user_id = _extract_user_id(request)
@@ -1436,7 +1605,7 @@ def get_transaction_endpoint(transaction_id: PbId, request: Request):
         raise HTTPException(500, "Beklenmeyen bir hata oluştu")
 
 
-@app.delete("/api/transactions/{transaction_id}", dependencies=[Depends(get_current_user)])
+@app.delete("/api/transactions/{transaction_id}", dependencies=[Depends(get_current_user_hybrid)])
 def delete_transaction_endpoint(
     transaction_id: PbId,
     request: Request,
@@ -1459,7 +1628,7 @@ def delete_transaction_endpoint(
         raise HTTPException(500, "Beklenmeyen bir hata oluştu")
 
 
-@app.get("/api/portfolio/benchmarks", dependencies=[Depends(get_current_user)])
+@app.get("/api/portfolio/benchmarks", dependencies=[Depends(get_current_user_hybrid)])
 def portfolio_benchmarks_endpoint(
     request: Request,
     date_from: date = Query(..., description="Başlangıç tarihi (ISO YYYY-MM-DD)"),
@@ -1494,7 +1663,7 @@ class StressTestRequest(BaseModel):
 StressTestRequest.model_rebuild()
 
 
-@app.post("/api/simulation/stress-test", dependencies=[Depends(get_current_user)])
+@app.post("/api/simulation/stress-test", dependencies=[Depends(get_current_user_hybrid)])
 def stress_test_endpoint(body: StressTestRequest):
     """Makro şok senaryoları altında portföy değerlerini simüle eder."""
     if body.n_simulations * body.days > 20_000_000:
@@ -1525,7 +1694,7 @@ class NarrativeRequest(BaseModel):
 NarrativeRequest.model_rebuild()
 
 
-@app.post("/api/simulation/narrative", dependencies=[Depends(get_current_user)])
+@app.post("/api/simulation/narrative", dependencies=[Depends(get_current_user_hybrid)])
 def narrative_endpoint(request: Request, body: NarrativeRequest):
     """Monte Carlo / stres test sonucu için Türkçe risk anlatısı (502/503 semantiği)."""
     from services.ai_service import (

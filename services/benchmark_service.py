@@ -22,7 +22,7 @@ import requests  # type: ignore[import-untyped]
 import yfinance as yf
 
 from config import FRED_API_KEY, TCMB_API_KEY
-from services.pb import get_client
+from services.pb import get_client, pb_compare, pb_filter
 
 # ---------------------------------------------------------------------------
 # Sabitler / konfigürasyon
@@ -608,12 +608,10 @@ def _upsert_to_pb(
         pb_date_str = d.isoformat()
 
         try:
-            records = collection.get_full_list(
-                query_params={"filter": get_client().filter("date ~ {:d}", {"d": pb_date_str})}
-            )
+            filter_str = pb_compare("date", "~", pb_date_str)
+            records = collection.get_full_list(query_params={"filter": filter_str})
         except Exception:
             records = []
-
         record_data: dict = {
             "date": f"{pb_date_str} 00:00:00.000Z",
             value_col: float(val),
@@ -646,15 +644,16 @@ def get_cpi_for_date(
 
     col = "us_cpi" if cpi_type == "us" else "tr_cpi"
     try:
+        dt_str = f"{dt.isoformat()} 23:59:59.999Z"
+        filter_str = pb_filter(
+            [
+                pb_compare("date", "<=", dt_str),
+                pb_compare(col, "!=", "null"),
+            ]
+        )
         records = macro.get_full_list(
             batch=1,
-            query_params={
-                "filter": client.filter(
-                    f"date <= {{:dt}} && {col} != null",
-                    {"dt": f"{dt.isoformat()} 23:59:59.999Z"},
-                ),
-                "sort": "-date",
-            },
+            query_params={"filter": filter_str, "sort": "-date"},
         )
     except Exception:
         return None
@@ -752,25 +751,26 @@ def compare_to_benchmark(
     def _get_pb_price(col: str, dt: date) -> float | None:
         client = get_client()
         macro = client.collection("macro_data")
-        # housing_index is now a number field, use > 0 filter instead of != ''
         if col == "housing_index":
-            filter_expr = client.filter(
-                f"date <= {{:dt}} && {col} > 0",
-                {"dt": f"{dt.isoformat()} 23:59:59.999Z"},
+            dt_str = f"{dt.isoformat()} 23:59:59.999Z"
+            filter_expr = pb_filter(
+                [
+                    pb_compare("date", "<=", dt_str),
+                    pb_compare(col, ">", "0"),
+                ]
             )
         else:
-            filter_expr = client.filter(
-                f"date <= {{:dt}} && {col} != ''",
-                {"dt": f"{dt.isoformat()} 23:59:59.999Z"},
+            dt_str = f"{dt.isoformat()} 23:59:59.999Z"
+            filter_expr = pb_filter(
+                [
+                    pb_compare("date", "<=", dt_str),
+                    pb_compare(col, "!=", ""),
+                ]
             )
         try:
             records = macro.get_full_list(
                 batch=1,
-                query_params={
-                    "filter": filter_expr,
-                    "sort": "-date",
-                    "per_page": 1,
-                },
+                query_params={"filter": filter_expr, "sort": "-date", "per_page": 1},
             )
         except Exception:
             records = []
