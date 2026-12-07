@@ -12,6 +12,14 @@ Five canonical triage roles, labels match their names: `needs-triage`, `needs-in
 
 Single-context layout: one `GLOSSARY.md` at the repo root (to be created when terms are actually resolved) and `docs/adr/` for ADRs. See `docs/agents/domain.md`.
 
+### Context Management (`context-mode`)
+
+Always prioritize `context-mode` MCP tools to prevent context window bloat and keep token usage minimal:
+
+- **Sandboxed Execution (`ctx_execute` / `ctx_execute_file`):** Never dump raw, high-volume shell outputs (e.g., full test suites, Docker build/runtime logs, `graphify` raw dumps, or large file reads) directly into the conversation context. Run them via `context-mode` sandbox tools so only concise summaries or filtered slices enter the context.
+- **Knowledge Base & Search (`ctx_index` / `ctx_search`):** Index large documentation, logs, or reference outputs into the `context-mode` knowledge base and query targeted snippets with `ctx_search` instead of re-reading entire files.
+- **Fetch & Analyze (`ctx_fetch_and_index`):** When inspecting external docs or API references, fetch and index them through `context-mode` rather than dumping raw HTML/Markdown into context.
+
 ### Environment, Docker & Package Management
 
 - **Zero Host Pollution:** Never install system-level packages, global runtimes, or OS dependencies directly onto the host machine. Run the application and services via **Docker / Docker Compose**.
