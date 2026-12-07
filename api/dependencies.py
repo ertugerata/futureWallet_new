@@ -117,21 +117,21 @@ async def get_current_user_hybrid(request: Request) -> dict | None:
         return None
 
     try:
-        # Admin client ile token doğrula ve user bilgilerini al
+        # User-specific PB client oluştur ve token ile doğrula
         admin = get_admin_client()
-        # Token ile auth record al
-        auth_data = admin.auth_store.save(token, None)
+        user_pb = admin.clone()
+        user_pb.auth_store.save(token, None)
+
+        # Token'ı server ile doğrula ve user record al
+        auth_data = user_pb.collection("users").auth_refresh()
         if not auth_data or not auth_data.record:
             return None
 
-        # User-specific PB client oluştur
-        user_pb = admin.clone()
-        user_pb.auth_store.save(token, auth_data.record)
-
+        # auth_refresh başarılı olursa user_pb.auth_store zaten güncellenmiş olur
         return {
             "id": auth_data.record.id,
             "email": auth_data.record.email,
-            "token": token,
+            "token": auth_data.token,
             "pb": user_pb,
         }
     except Exception:
