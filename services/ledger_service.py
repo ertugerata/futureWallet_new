@@ -474,6 +474,7 @@ def _snapshot_from_holdings(
     as_of: date,
     price_fn: Callable[[str, str, date], Optional[float]],
     missing_prices: list[str] | None = None,
+    base_currency: str = "USD",
 ) -> PortfolioSnapshot:
     """Holdings dict'inden PortfolioSnapshot üretir (tekil ve toplu için ortak)."""
     total_value = 0.0
@@ -639,6 +640,7 @@ def _compute_snapshots_incremental(
     txs_by_date: dict[date, list[Any]],
     cash_received_by_date: dict[date, float],
     price_fn: Callable[[str, str, date], Optional[float]],
+    base_currency: str = "USD",
 ) -> dict[date, PortfolioSnapshot]:
     """İşlemleri tarihe göre incremental uygulayıp snapshot üretir."""
     results: dict[date, PortfolioSnapshot] = {}
@@ -668,6 +670,7 @@ def _compute_snapshots_incremental(
             as_of=target_date,
             price_fn=price_fn,
             missing_prices=missing_prices,
+            base_currency=base_currency,
         )
 
     return results
@@ -676,6 +679,7 @@ def _compute_snapshots_incremental(
 def get_portfolio_snapshots(
     user_id: str,
     dates: list[date],
+    base_currency: str = "USD",
     custom_price_fn: Callable[[str, str, date], Optional[float]] | None = None,
 ) -> dict[date, PortfolioSnapshot]:
     """
@@ -700,7 +704,9 @@ def get_portfolio_snapshots(
         all_records.extend(txs)
     price_fn = _build_price_fn(all_records, dates, custom_price_fn)
 
-    return _compute_snapshots_incremental(dates, txs_by_date, cash_received_by_date, price_fn)
+    return _compute_snapshots_incremental(
+        dates, txs_by_date, cash_received_by_date, price_fn, base_currency
+    )
 
 
 def _apply_transaction(holdings: dict[str, AssetHolding], tx: Any) -> None:

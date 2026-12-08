@@ -184,6 +184,6 @@ def test_decisions_stats_route_not_404(api_client, pb_clean, auth_headers) -> No
     resp = api_client.get("/api/decisions/stats", headers=headers)
     assert resp.status_code == status.HTTP_200_OK
     data = resp.json()
-    assert "sentiment_counts" in data
-    assert "status_counts" in data
-    assert data["sentiment_counts"]["STRATEGIC"] >= 1
+    assert "sentiment" in data
+    assert "status" in data
+    assert data["sentiment"]["STRATEGIC"] >= 1

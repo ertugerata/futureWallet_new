@@ -17,7 +17,7 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -26,7 +26,6 @@ from config import (
     ALLOWED_HOSTS,
     ALLOWED_ORIGINS,
     DEBUG,
-    POCKETBASE_URL,
     TRUSTED_PROXIES,
 )
 from services.pb import get_admin_client
@@ -154,8 +153,18 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if DEBUG else None,
     )
 
+    # Static files (web_app/static)
+    from pathlib import Path
+
+    from fastapi.staticfiles import StaticFiles
+
+    STATIC_DIR = Path(__file__).resolve().parent.parent / "web_app" / "static"
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
     # State'e PB base URL'i ekle (web router'lar için)
-    app.state.pb_base = POCKETBASE_URL
+    from config import pb_browser_url
+
+    app.state.pb_base = pb_browser_url()
 
     # CORS
     app.add_middleware(
@@ -176,22 +185,25 @@ def create_app() -> FastAPI:
     class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
             response = await call_next(request)
-            # CSP
+            # CSP - PB origin'i tarayıcı erişilebilir URL'sinden al
+            from config import pb_browser_url
+
+            pb_origin = pb_browser_url()
             csp = (
                 "default-src 'self'; "
                 "script-src 'self'; "
-                "style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data:; "
+                "style-src 'self'; "
                 "font-src 'self'; "
-                "connect-src 'self' http://pocketbase:8090 https://openrouter.ai; "
+                "object-src 'none'; "
+                f"connect-src 'self' {pb_origin} https://openrouter.ai; "
                 "frame-ancestors 'none'; "
                 "form-action 'self'; "
-                "base-uri 'self';"
+                "base-uri 'none';"
             )
             response.headers["Content-Security-Policy"] = csp
             response.headers["X-Frame-Options"] = "DENY"
             response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+            response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
             if not DEBUG:
                 response.headers["Strict-Transport-Security"] = (
@@ -210,6 +222,21 @@ def create_app() -> FastAPI:
             return response
 
     app.add_middleware(RateLimitHeadersMiddleware)
+
+    # Body size limit middleware (413 for large payloads)
+    class BodySizeLimitMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            content_length = request.headers.get("content-length")
+            if content_length and int(content_length) > 64 * 1024:  # 64 KB limit
+                from fastapi.responses import JSONResponse
+
+                return JSONResponse(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    content={"detail": "İstek gövdesi çok büyük"},
+                )
+            return await call_next(request)
+
+    app.add_middleware(BodySizeLimitMiddleware)
 
     # Health check endpoint (router'dan önce)
     @app.get("/health")
@@ -257,7 +284,10 @@ app = create_app()
 # Geriye dönük uyumluluk (testler için)
 # ---------------------------------------------------------------------------
 
-from services.ai_service import _ai_rate_limits
+from services.ai_service import (
+    _ai_rate_limits,
+)
+from services.ai_service import generate_risk_narrative as srv_generate_risk_narrative  # noqa: F401
 
 
 def reset_rate_limits() -> None:
@@ -267,23 +297,40 @@ def reset_rate_limits() -> None:
     reset_ai_rate_limits()
 
 
-# Eski isimler için alias
-_RETRO_RATE_LIMITS = _ai_rate_limits
+# Eski rétro rate limit yapısı (testler için) - dict[(user_id, decision_id)] = {"count", "reset_at"}
+_RETRO_RATE_LIMITS: dict[tuple[str, str], dict] = {}
 
 
 def _prune_rate_limits(now: float | None = None) -> None:
-    """Süresi dolmuş rate limit anahtarlarını temizle."""
+    """Süresi dolmuş rate limit anahtarlarını temizle (eski rétro yapı)."""
+    import time
+
+    now_ts = int(time.time()) if now is None else int(now)
+    for k, entry in list(_RETRO_RATE_LIMITS.items()):
+        if now_ts >= entry.get("reset_at", 0):
+            _RETRO_RATE_LIMITS.pop(k, None)
+
+
+# Eski isimler için alias (ai_service kullanımı)
+_RETRO_RATE_LIMITS_ALIAS = _ai_rate_limits
+
+
+def _prune_rate_limits_ai(now: float | None = None) -> None:
+    """AI rate limit temizleme (services.ai_service._prune_rate_limits)."""
     from services.ai_service import _prune_rate_limits as _svc_prune
 
     _svc_prune(now=now)
 
 
-# Scheduler erişimi (testler için)
-_scheduler = None
+# Scheduler erişimi (testler için) - dynamic property
+class _SchedulerProxy:
+    def __getattr__(self, name):
+        from services.scheduler import get_scheduler
 
-try:
-    from services.scheduler import get_scheduler
+        scheduler = get_scheduler()
+        if scheduler is None:
+            raise AttributeError(f"Scheduler not started: {name}")
+        return getattr(scheduler, name)
 
-    _scheduler = get_scheduler()
-except Exception:
-    pass
+
+_scheduler = _SchedulerProxy()

@@ -91,6 +91,20 @@ AUTO_RETROSPECTIVE_DAILY_LIMIT: int = int(environ.get("AUTO_RETROSPECTIVE_DAILY_
 
 
 # ---------------------------------------------------------------------------
+# Çoklu Worker / Scheduler Liderliği (Prompt 2, 10)
+# ---------------------------------------------------------------------------
+
+# WEB_CONCURRENCY: Web worker sayısı (Gunicorn/Uvicorn workers).
+#   - 1'den büyükse ve SCHEDULER_LEADER değilse scheduler başlatılmaz.
+#   - Varsayılan: 1 (tek worker).
+WEB_CONCURRENCY: int = int(environ.get("WEB_CONCURRENCY", "1"))
+
+# SCHEDULER_LEADER: Bu worker scheduler'ı başlatacak mı?
+#   - WEB_CONCURRENCY>1 iken sadece bir worker'da true olmalı.
+#   - Varsayılan: true (tek worker ortamında).
+SCHEDULER_LEADER: bool = environ.get("SCHEDULER_LEADER", "true").lower() == "true"
+
+# ---------------------------------------------------------------------------
 # Piyasa Veri API'leri (benchmark_service için)
 # ---------------------------------------------------------------------------
 

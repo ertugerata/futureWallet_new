@@ -67,18 +67,14 @@ def _parse_pb_date(value: Any) -> date | None:
 # ---------------------------------------------------------------------------
 
 
-def create_decision(
-    user_id: str,
-    asset_symbol: str,
+def _validate_decision_inputs(
     action: str,
-    rationale: str | None = None,
-    sentiment: str | None = None,
-    target_price: float | None = None,
-    target_date: date | None = None,
-    decision_date: date | None = None,
-    transaction_id: str | None = None,
-) -> dict:
-    """Yeni bir karar kaydı oluşturur."""
+    sentiment: str | None,
+    decision_date: date | None,
+    transaction_id: str | None,
+    user_id: str,
+) -> tuple[str, str | None]:
+    """Validate decision inputs and return normalized action, sentiment."""
     if decision_date is not None and decision_date > utc_today():
         raise ValueError("decision_date gelecekte olamaz")
 
@@ -92,7 +88,6 @@ def create_decision(
         if sentiment_upper not in SENTIMENT_ALLOWED:
             raise ValueError(f"sentiment: {sentiment!r} — allowed: {SENTIMENT_ALLOWED}")
 
-    # Transaction ownership check (P3: karar-transaction ilişkisi sahiplik doğrulama)
     if transaction_id:
         client = get_client()
         try:
@@ -103,6 +98,71 @@ def create_decision(
             raise
         except Exception:
             raise ValueError("Transaction not found")
+
+    return action_upper, sentiment_upper
+
+
+def _create_shadow_if_needed(
+    track_shadow: bool,
+    action_upper: str,
+    user_id: str,
+    decision_dict: dict,
+    asset_symbol: str,
+    decision_date: date | None,
+    transaction_id: str | None,
+) -> None:
+    """Create shadow position if track_shadow is True and action is BUY/SELL."""
+    if not (track_shadow and action_upper in ("BUY", "SELL")):
+        return
+
+    from services.counterfactual_service import create_shadow_position
+
+    shadow_type = "HELD_INSTEAD" if action_upper == "SELL" else "BOUGHT_INSTEAD"
+
+    # İşlem detaylarını al (quantity, price) - track_shadow için
+    tx_quantity: float | None = None
+    tx_price: float | None = None
+    if transaction_id:
+        client = get_client()
+        try:
+            tx = client.collection("transactions").get_one(transaction_id)
+            tx_quantity = float(getattr(tx, "quantity", 0) or 0)
+            tx_price = float(getattr(tx, "price", 0) or 0)
+        except Exception:
+            pass  # İşlem bulunamazsa None kalır
+
+    try:
+        create_shadow_position(
+            user_id=user_id,
+            decision_id=decision_dict["id"],
+            asset_symbol=asset_symbol,
+            shadow_type=shadow_type,
+            entry_date=decision_date or utc_today(),
+            entry_price=tx_price,
+            quantity=tx_quantity,
+            asset_type=_guess_asset_type(asset_symbol),
+        )
+    except Exception:
+        # Shadow creation failure shouldn't fail the decision
+        logger.warning("Shadow position creation failed for decision %s", decision_dict["id"])
+
+
+def create_decision(
+    user_id: str,
+    asset_symbol: str,
+    action: str,
+    rationale: str | None = None,
+    sentiment: str | None = None,
+    target_price: float | None = None,
+    target_date: date | None = None,
+    decision_date: date | None = None,
+    transaction_id: str | None = None,
+    track_shadow: bool = False,
+) -> dict:
+    """Yeni bir karar kaydı oluşturur."""
+    action_upper, sentiment_upper = _validate_decision_inputs(
+        action, sentiment, decision_date, transaction_id, user_id
+    )
 
     data: dict[str, Any] = {
         "asset_symbol": asset_symbol.upper(),
@@ -118,7 +178,19 @@ def create_decision(
         data["transaction"] = transaction_id
 
     record = admin_create("decisions", data, user_id)
-    return decision_to_dict(record)
+    decision_dict = decision_to_dict(record)
+
+    _create_shadow_if_needed(
+        track_shadow,
+        action_upper,
+        user_id,
+        decision_dict,
+        asset_symbol,
+        decision_date,
+        transaction_id,
+    )
+
+    return decision_dict
 
 
 # ---------------------------------------------------------------------------

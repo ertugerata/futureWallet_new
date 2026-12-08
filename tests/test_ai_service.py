@@ -115,7 +115,7 @@ def test_narrative_endpoint_503_without_api_key(api_client, auth_headers) -> Non
 
 
 @pytest.mark.pb
-def test_retrospective_endpoint_503_without_api_key(api_client, test_db, auth_headers) -> None:
+def test_retrospective_endpoint_503_without_api_key(api_client, auth_headers) -> None:
     """Anahtar yokken retrospective ucu 200+error değil 503 döner (P8 semantiği)."""
     dec = api_client.post(
         "/api/decisions",
@@ -128,7 +128,11 @@ def test_retrospective_endpoint_503_without_api_key(api_client, test_db, auth_he
         headers=auth_headers,
     )
     assert dec.status_code == 201
-    resp = api_client.post(f"/api/decisions/{dec.json()['id']}/retrospective", headers=auth_headers)
+    resp = api_client.post(
+        f"/api/decisions/{dec.json()['id']}/retrospective",
+        json={},
+        headers=auth_headers,
+    )
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.text
 
 

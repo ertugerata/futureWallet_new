@@ -149,7 +149,7 @@ def test_retrospective_second_call_within_60s_returns_429(api_client, test_db, m
     headers = {"Authorization": f"Bearer {token}"}
     decision_id = _make_decision(api_client, headers)
 
-    first = api_client.post(f"/api/decisions/{decision_id}/retrospective", headers=headers)
+    first = api_client.post(f"/api/decisions/{decision_id}/retrospective", json={}, headers=headers)
     # OPENROUTER_API_KEY yoksa 503 olabilir; limit bunu sayar
     assert first.status_code in (
         status.HTTP_200_OK,
@@ -157,7 +157,9 @@ def test_retrospective_second_call_within_60s_returns_429(api_client, test_db, m
         status.HTTP_503_SERVICE_UNAVAILABLE,
     ), f"1. çağrı {first.status_code}: {first.text}"
 
-    second = api_client.post(f"/api/decisions/{decision_id}/retrospective", headers=headers)
+    second = api_client.post(
+        f"/api/decisions/{decision_id}/retrospective", json={}, headers=headers
+    )
     assert second.status_code == status.HTTP_429_TOO_MANY_REQUESTS
 
 
@@ -172,13 +174,13 @@ def test_retrospective_rate_limit_isolated_per_decision_and_user(
     dec1 = _make_decision(api_client, ha)
     dec2 = _make_decision(api_client, ha)
 
-    api_client.post(f"/api/decisions/{dec1}/retrospective", headers=ha)
+    api_client.post(f"/api/decisions/{dec1}/retrospective", json={}, headers=ha)
     # Farklı karar: A'nın sayacı ondan bağımsız → limit dışı
-    other = api_client.post(f"/api/decisions/{dec2}/retrospective", headers=ha)
+    other = api_client.post(f"/api/decisions/{dec2}/retrospective", json={}, headers=ha)
     assert other.status_code != status.HTTP_429_TOO_MANY_REQUESTS
 
     # Aynı karar, kullanıcı B: B'nin sayacı kendi; sahiplik yok → 404 (429 değil)
-    foreign = api_client.post(f"/api/decisions/{dec1}/retrospective", headers=hb)
+    foreign = api_client.post(f"/api/decisions/{dec1}/retrospective", json={}, headers=hb)
     assert foreign.status_code == status.HTTP_404_NOT_FOUND
 
 

@@ -4,7 +4,7 @@ Transactions Router – /api/transactions/*
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pocketbase import PocketBase
 
 from api.dependencies import get_current_user, get_pb_admin, get_pb_user
@@ -69,7 +69,7 @@ async def create_transaction(
 
 @router.delete("/{transaction_id}", status_code=status.HTTP_200_OK)
 async def void_transaction(
-    transaction_id: str,
+    transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -82,5 +82,7 @@ async def void_transaction(
             transaction_id=transaction_id,
         )
         return result
+    except PermissionError as e:
+        raise HTTPException(status_code=404, detail="İşlem bulunamadı") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"İşlem iptal hatası: {e}") from e

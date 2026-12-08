@@ -6,20 +6,19 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 
 from api.dependencies import get_optional_current_user
 from api.schemas import CurrentUser
+from web_app import templates
 
 router = APIRouter(prefix="/web", tags=["web"])
-
-# Jinja2 templates
-templates = Jinja2Templates(directory="web_app/templates")
 
 
 def _get_pb_base(request: Request) -> str:
     """PB base URL'ini request'ten veya config'ten alır."""
-    return getattr(request.app.state, "pb_base", "http://pocketbase:8090")
+    from config import pb_browser_url
+
+    return pb_browser_url()
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -28,10 +27,8 @@ async def dashboard(
     current_user: CurrentUser | None = Depends(get_optional_current_user),
 ):
     """Ana dashboard sayfası."""
-    if current_user is None:
-        return RedirectResponse(url="/web/login", status_code=302)
-
     return templates.TemplateResponse(
+        request,
         "dashboard.html",
         {
             "request": request,
@@ -50,6 +47,7 @@ async def login_page(
         return RedirectResponse(url="/web/", status_code=302)
 
     return templates.TemplateResponse(
+        request,
         "login.html",
         {
             "request": request,
@@ -64,10 +62,8 @@ async def decision_form_page(
     current_user: CurrentUser | None = Depends(get_optional_current_user),
 ):
     """Yeni karar girişi sayfası."""
-    if current_user is None:
-        return RedirectResponse(url="/web/login", status_code=302)
-
     return templates.TemplateResponse(
+        request,
         "decision_form.html",
         {
             "request": request,

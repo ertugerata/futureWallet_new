@@ -4,10 +4,15 @@ Decisions Router – /api/decisions/*
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pocketbase import PocketBase
 
-from api.dependencies import get_current_user, get_pb_admin, get_pb_user
+from api.dependencies import (
+    check_retrospective_rate_limit_dependency,
+    get_current_user,
+    get_pb_admin,
+    get_pb_user,
+)
 from api.schemas import (
     CurrentUser,
     DecisionCloseRequest,
@@ -38,8 +43,14 @@ async def create_decision(
             target_price=body.target_price,
             target_date=body.target_date,
             decision_date=body.decision_date,
+            transaction_id=body.transaction_id,
+            track_shadow=body.track_shadow,
         )
         return result
+    except PermissionError as e:
+        raise HTTPException(status_code=404, detail="İşlem bulunamadı") from e
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Karar oluşturma hatası: {e}") from e
 
@@ -87,7 +98,7 @@ async def get_decision_stats(
 
 @router.get("/{decision_id}")
 async def get_decision(
-    decision_id: str,
+    decision_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -139,6 +150,8 @@ async def delete_decision(
             decision_id=decision_id,
         )
         return result
+    except PermissionError as e:
+        raise HTTPException(status_code=404, detail="Karar bulunamadı") from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Karar silme hatası: {e}") from e
 
@@ -189,16 +202,27 @@ async def generate_retrospective(
     body: DecisionRetrospectiveRequest,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
+    _rate_limit: None = Depends(check_retrospective_rate_limit_dependency),
 ):
     """Karar için AI post-mortem metni üretir."""
     from services.ai_service import AIGenerationError, AIUnavailableError
     from services.decision_service import generate_ai_retrospective as svc_generate_ai_retrospective
+    from services.decision_service import get_decision as svc_get_decision
+
+    # Sahiplik kontrolü
+    decision = svc_get_decision(decision_id)
+    if decision is None or decision.get("user") != current_user.id:
+        raise HTTPException(status_code=404, detail="Karar bulunamadı")
 
     try:
         result = svc_generate_ai_retrospective(
-            user_id=current_user.id,
             decision_id=decision_id,
         )
+        if not result.get("api_available", True):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=result.get("error", "AI servisi kullanılabilir değil"),
+            )
         return result
     except AIUnavailableError as e:
         raise HTTPException(
@@ -210,5 +234,7 @@ async def generate_retrospective(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=e.public_message,
         ) from e
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Retrospektif hatası: {e}") from e

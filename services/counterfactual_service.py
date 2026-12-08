@@ -318,3 +318,23 @@ def what_if_scenario(
         "real_holdings": comp["real_holdings"],
         "shadow_holdings": comp["shadow_holdings"],
     }
+
+
+# --------------------------------------------------------------------
+# 6. Gölge Pozisyon Silme
+# --------------------------------------------------------------------
+
+
+def delete_shadow_position(user_id: str, shadow_id: str) -> bool:
+    """Gölge pozisyon siler (sahiplik kontrolü ile)."""
+    client = get_client()
+    try:
+        record = client.collection("shadow_portfolios").get_one(shadow_id)
+        if getattr(record, "user", None) != user_id:
+            raise PermissionError("Shadow position does not belong to user")
+        client.collection("shadow_portfolios").delete(shadow_id)
+        return True
+    except PermissionError:
+        raise
+    except Exception:
+        raise ValueError("Shadow position not found")

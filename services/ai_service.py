@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 class AIUnavailableError(Exception):
     """API anahtarı yok / OpenRouter yapılandırılmamış → 503."""
 
+    def __init__(self, public_message: str):
+        self.public_message = public_message
+        super().__init__(public_message)
+
 
 class AIGenerationError(Exception):
     """Sağlayıcı hatası / tüm modeller başarısız → 502.
@@ -119,10 +123,51 @@ def _check_ai_rate_limit(user_id: str, endpoint: str) -> tuple[bool, int | None]
     return True, None
 
 
+def _check_retrospective_rate_limit(user_id: str, decision_id: str) -> tuple[bool, int | None]:
+    """Retrospektif için hız sınırı: 1 dakikada 1 istek per decision_id."""
+    now = utc_now()
+    key = f"{user_id}:{decision_id}:retrospective:minute"
+    minute_ago = now - timedelta(seconds=60)
+    _ai_rate_limits[key] = [ts for ts in _ai_rate_limits[key] if ts > minute_ago.timestamp()]
+
+    if len(_ai_rate_limits[key]) >= 1:  # 1 dakikada 1 istek
+        retry_after = int(60 - (now.timestamp() - _ai_rate_limits[key][0]))
+        return False, max(retry_after, 1)
+
+    _ai_rate_limits[key].append(int(now.timestamp()))
+    return True, None
+
+
 def reset_ai_rate_limits() -> None:
     """Testler için AI hız sınırlarını sıfırla."""
     _ai_rate_limits.clear()
     _ai_daily_limits.clear()
+
+
+def _prune_rate_limits(now: float | None = None) -> None:
+    """Süresi dolmuş rate limit anahtarlarını temizle (geriye dönük uyumluluk).
+
+    Eski `_RETRO_RATE_LIMITS` yapısıyla uyumlu: dakikalık ve günlük pencereleri temizler.
+    """
+    import time
+    from datetime import datetime, timedelta
+
+    now_ts = int(time.time()) if now is None else int(now)
+    now_dt = datetime.fromtimestamp(now_ts)
+
+    # Dakikalık limitleri temizle (60 saniyeden eski)
+    minute_ago_ts = (now_dt - timedelta(seconds=60)).timestamp()
+    for key in list(_ai_rate_limits.keys()):
+        _ai_rate_limits[key] = [ts for ts in _ai_rate_limits[key] if ts > minute_ago_ts]
+        if not _ai_rate_limits[key]:
+            _ai_rate_limits.pop(key, None)
+
+    # Günlük limitleri temizle (1 günden eski)
+    day_ago = now_dt - timedelta(days=1)
+    for key in list(_ai_daily_limits.keys()):
+        _ai_daily_limits[key] = [dt for dt in _ai_daily_limits[key] if dt > day_ago]
+        if not _ai_daily_limits[key]:
+            _ai_daily_limits.pop(key, None)
 
 
 # ---------------------------------------------------------------------------

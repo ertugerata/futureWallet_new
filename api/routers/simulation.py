@@ -7,7 +7,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pocketbase import PocketBase
 
-from api.dependencies import get_current_user, get_pb_admin, get_pb_user
+from api.dependencies import (
+    check_narrative_rate_limit_dependency,
+    get_current_user,
+    get_pb_admin,
+    get_pb_user,
+)
 from api.schemas import (
     CurrentUser,
     NarrativeRequest,
@@ -122,15 +127,16 @@ async def narrative(
     request: Request,
     body: NarrativeRequest,
     current_user: CurrentUser = Depends(get_current_user),
+    _rate_limit: None = Depends(check_narrative_rate_limit_dependency),
 ):
     """Monte Carlo / stres test sonucu için Türkçe risk anlatısı."""
-    from services.ai_service import AIGenerationError, AIUnavailableError, generate_risk_narrative
+    from api.app import srv_generate_risk_narrative
+    from services.ai_service import AIGenerationError, AIUnavailableError
 
     try:
-        narrative_text = generate_risk_narrative(
-            user_id=current_user.id,
+        narrative_text = srv_generate_risk_narrative(
             simulation_result=body.simulation_result,
-            portfolio_context=body.portfolio_context,
+            context=body.portfolio_context,
         )
         return {"narrative": narrative_text}
     except AIUnavailableError as e:
@@ -138,11 +144,12 @@ async def narrative(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=e.public_message,
         ) from e
-    except AIGenerationError as e:
+    except AIGenerationError:
+        # Güvenlik: sağlayıcı detaylarını asla istemciye sızdırma
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=e.public_message,
-        ) from e
+            detail="AI sağlayıcısı geçici olarak yanıt vermedi",
+        )
     except Exception as e:
         raise HTTPException(500, detail=f"Risk anlatısı hatası: {e}") from e
 
@@ -173,6 +180,8 @@ async def create_shadow_position(
             asset_type=body.asset_type,
         )
         return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(500, detail=f"Gölge pozisyon oluşturma hatası: {e}") from e
 
@@ -195,7 +204,7 @@ async def list_shadow_positions(
 
 @counterfactual_router.get("")
 async def counterfactual_compare(
-    decision_id: str = Query(..., description="Kıyaslanacak karar ID"),
+    decision_id: str = Query(..., pattern=r"^[a-z0-9]{15}$", description="Kıyaslanacak karar ID"),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -227,5 +236,7 @@ async def delete_shadow_position(
             shadow_id=shadow_id,
         )
         return result
+    except PermissionError as e:
+        raise HTTPException(status_code=404, detail="Gölge pozisyon bulunamadı") from e
     except Exception as e:
         raise HTTPException(500, detail=f"Gölge pozisyon silme hatası: {e}") from e

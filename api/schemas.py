@@ -63,10 +63,16 @@ class DecisionCreateRequest(BaseModel):
     )
     action: Literal["BUY", "SELL", "HOLD"]
     sentiment: Literal["FOMO", "PANIC", "STRATEGIC", "DIVIDEND", "OPPORTUNITY"]
-    rationale: str = Field(min_length=1, max_length=5000, description="Karar gerekçesi")
-    target_price: float | None = Field(None, ge=0, description="Hedef fiyat")
+    rationale: str | None = Field(
+        None, min_length=1, max_length=5000, description="Karar gerekçesi"
+    )
+    target_price: float | None = Field(None, gt=0, description="Hedef fiyat")
     target_date: date | None = Field(None, description="Hedef vade")
     decision_date: date | None = Field(None, description="Karar tarihi (geçmiş olabilir)")
+    transaction_id: str | None = Field(
+        None, pattern=r"^[a-z0-9]{15}$", description="İlgili işlem ID (opsiyonel)"
+    )
+    track_shadow: bool = Field(False, description="Gölge portföy pozisyonu oluştur")
 
     @field_validator("asset_symbol", mode="before")
     @classmethod
@@ -102,7 +108,7 @@ class DecisionRetrospectiveRequest(BaseModel):
 
 
 class ShadowPositionCreateRequest(BaseModel):
-    decision_id: str = Field(description="Kaynak karar ID")
+    decision_id: str = Field(pattern=r"^[a-z0-9]{15}$", description="Kaynak karar ID")
     asset_symbol: str = Field(
         pattern=r"^[A-Z0-9.=^\-/]{1,20}$",
         max_length=20,
@@ -112,6 +118,7 @@ class ShadowPositionCreateRequest(BaseModel):
     entry_price: float | None = Field(None, ge=0, description="Giriş fiyatı (boşsa güncel)")
     quantity: float | None = Field(None, ge=0, description="Miktar (boşsa 0)")
     entry_date: date | None = Field(None, description="Giriş tarihi (boşsa bugün)")
+    exit_date: date | None = Field(None, description="Çıkış tarihi (opsiyonel)")
     asset_type: str | None = Field(None, description="Varlık türü (opsiyonel)")
 
     @field_validator("asset_symbol", mode="before")

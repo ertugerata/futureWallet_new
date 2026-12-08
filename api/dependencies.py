@@ -10,7 +10,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Path, Request, status
 from pocketbase import PocketBase
 
 from config import (
@@ -110,7 +110,7 @@ async def get_current_user_hybrid(request: Request) -> dict | None:
         dict with keys: id, email, token, pb (user-specific PB client)
         veya None eğer auth başarısız.
     """
-    from services.pb import get_admin_client
+    from services.pb import get_user_client
 
     token = _extract_token_from_request(request)
     if not token:
@@ -118,9 +118,7 @@ async def get_current_user_hybrid(request: Request) -> dict | None:
 
     try:
         # User-specific PB client oluştur ve token ile doğrula
-        admin = get_admin_client()
-        user_pb = admin.clone()
-        user_pb.auth_store.save(token, None)
+        user_pb = get_user_client(token)
 
         # Token'ı server ile doğrula ve user record al
         auth_data = user_pb.collection("users").auth_refresh()
@@ -170,6 +168,22 @@ async def get_optional_current_user(request: Request) -> Optional[CurrentUser]:
 def check_ai_rate_limit_dependency(user: CurrentUser = Depends(get_current_user)) -> None:
     """AI endpoint'leri için hız sınırı kontrolü."""
     allowed, retry_after = _check_ai_rate_limit(user.id, "retrospective")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="AI hız sınırı aşıldı",
+            headers={"Retry-After": str(retry_after or 60)},
+        )
+
+
+def check_retrospective_rate_limit_dependency(
+    decision_id: str = Path(...),
+    user: CurrentUser = Depends(get_current_user),
+) -> None:
+    """Retrospektif endpoint'i için hız sınırı kontrolü (decision_id bazlı, 1 dk 1 istek)."""
+    from services.ai_service import _check_retrospective_rate_limit
+
+    allowed, retry_after = _check_retrospective_rate_limit(user.id, decision_id)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

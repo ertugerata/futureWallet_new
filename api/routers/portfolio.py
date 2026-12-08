@@ -4,6 +4,8 @@ Portfolio Router – /api/portfolio/*
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
 from pocketbase import PocketBase
 
@@ -110,6 +112,96 @@ async def benchmark_compare(
         raise HTTPException(status_code=500, detail=f"Benchmark kıyaslama hatası: {e}") from e
 
 
+def _validate_and_parse_dates(start_date: str, end_date: str | None) -> tuple[date, date]:
+    """Tarihleri doğrula ve parse et. Geçersizse HTTPException fırlatır."""
+
+    # Fast year validation before parsing (reject extreme years quickly)
+    if len(start_date) >= 4:
+        try:
+            start_year = int(start_date[:4])
+            if start_year < 1900 or start_year > 2100:
+                raise HTTPException(status_code=422, detail="Yıl aralığı 1900-2100 olmalıdır")
+        except ValueError:
+            pass
+
+    if end_date and len(end_date) >= 4:
+        try:
+            end_year = int(end_date[:4])
+            if end_year < 1900 or end_year > 2100:
+                raise HTTPException(status_code=422, detail="Yıl aralığı 1900-2100 olmalıdır")
+        except ValueError:
+            pass
+
+    try:
+        start = date.fromisoformat(start_date)
+        end = date.fromisoformat(end_date) if end_date else date.today()
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail="Geçersiz tarih formatı veya aralığı (yıl 1-9999)"
+        )
+
+    if start > end:
+        raise HTTPException(status_code=422, detail="start_date end_date'den büyük olamaz")
+
+    return start, end
+
+
+def _generate_dates(start: date, end: date, step: str) -> list[date]:
+    """Tarih aralığına göre tarih listesi oluştur."""
+
+    if step == "daily":
+        delta = timedelta(days=1)
+    elif step == "weekly":
+        delta = timedelta(weeks=1)
+    elif step == "monthly":
+        delta = timedelta(days=30)
+    else:
+        raise HTTPException(status_code=422, detail="Geçersiz step")
+
+    dates: list[date] = []
+    current = start
+    while current <= end:
+        dates.append(current)
+        current += delta
+
+    if not dates:
+        raise HTTPException(status_code=422, detail="Tarih aralığı boş")
+
+    if len(dates) > 400:
+        raise HTTPException(status_code=422, detail="Maksimum 400 nokta izin verilir")
+
+    return dates
+
+
+def _detect_currency(base_currency: str, user_id: str, end: date) -> str:
+    """Para birimini tespit et (base_currency USD ise auto-detect)."""
+    if base_currency != "USD":
+        return base_currency
+
+    from services.asset_types import infer_portfolio_currency
+    from services.ledger_service import get_portfolio_snapshot
+
+    latest_snapshot = get_portfolio_snapshot(user_id, end)
+    if latest_snapshot and latest_snapshot.get("holdings"):
+        # Non-cash sembolleri topla
+        symbols = [
+            h["asset_symbol"]
+            for h in latest_snapshot["holdings"]
+            if h["quantity"] > 0 and h.get("type") != "cash"
+        ]
+        if symbols:
+            return infer_portfolio_currency(symbols)
+
+        # Non-cash yoksa, CASH varsa kullanıcı lokasyonuna göre default (TRY for TR)
+        has_cash = any(
+            h["quantity"] > 0 and h.get("type") == "cash" for h in latest_snapshot["holdings"]
+        )
+        if has_cash:
+            return "TRY"
+
+    return base_currency
+
+
 @router.get("/value-series")
 async def value_series(
     start_date: str,
@@ -120,30 +212,31 @@ async def value_series(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Zaman serisi portföy değerleri (value series)."""
-    from datetime import date
 
     from services.ledger_service import get_portfolio_snapshots
 
     try:
-        start = date.fromisoformat(start_date)
-        end = date.fromisoformat(end_date) if end_date else date.today()
+        start, end = _validate_and_parse_dates(start_date, end_date)
+        dates = _generate_dates(start, end, step)
+        detected_currency = _detect_currency(base_currency, current_user.id, end)
+
         snapshots = get_portfolio_snapshots(
             user_id=current_user.id,
-            start_date=start,
-            end_date=end,
-            step=step,
-            base_currency=base_currency,
+            dates=dates,
+            base_currency=detected_currency,
         )
         return {
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
             "step": step,
-            "base_currency": base_currency,
+            "currency": detected_currency,
             "series": [
                 {"date": d.isoformat(), "total_value": s["total_value"]}
                 for d, s in sorted(snapshots.items())
             ],
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Value series hatası: {e}") from e
 
