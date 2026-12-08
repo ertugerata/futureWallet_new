@@ -15,6 +15,7 @@ annotated-types==0.8.0
 anyio==4.16.0
     # via
     #   httpx
+    #   httpx2
     #   starlette
     #   watchfiles
 apscheduler==3.11.3
@@ -66,19 +67,25 @@ frozenlist==1.8.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
 httpcore==1.0.9
     # via httpx
+httpcore2==2.18.1
+    # via httpx2
 httptools==0.9.0
     # via uvicorn
 httpx==0.28.1
     # via
     #   -r requirements.in
     #   pocketbase
+httpx2==2.18.1
+    # via -r requirements.in
 idna==3.20
     # via
     #   anyio
     #   httpx
+    #   httpx2
     #   requests
     #   yarl
 iniconfig==2.3.1
@@ -200,6 +207,10 @@ tomli==2.5.0
     # via pip-audit
 tomli-w==1.2.0
     # via pip-audit
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
 typing-extensions==4.16.0
     # via
     #   aiohttp
@@ -209,6 +220,7 @@ typing-extensions==4.16.0
     #   ccxt
     #   cyclonedx-python-lib
     #   fastapi
+    #   httpx2
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core
