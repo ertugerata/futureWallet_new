@@ -3,17 +3,18 @@ set -e
 
 echo "🔍 [pre-commit] Graphify ile bağımlılık analizi yapılıyor..."
 
-# Seçenek A: Global veya PATH üzerindeki uv ile izole çalıştırma
-if command -v uv >/dev/null 2>&1; then
-    uv run graphify .
-# Seçenek B: Proje içindeki ./bin/uv kullanılıyorsa
+# Use venv graphify with --code-only to avoid LLM API key requirement
+GRAPHIFY_BIN="venv/bin/graphify"
+if [ -x "$GRAPHIFY_BIN" ]; then
+    "$GRAPHIFY_BIN" . --code-only
+elif command -v uv >/dev/null 2>&1; then
+    uv run graphify . --code-only
 elif [ -x "./bin/uv" ]; then
-    ./bin/uv run graphify .
-# Seçenek C: Docker Compose servisi üzerinden çalıştırma
+    ./bin/uv run graphify . --code-only
 elif command -v docker >/dev/null 2>&1; then
-    docker compose run --rm --no-deps backend graphify .
+    docker compose run --rm --no-deps backend graphify . --code-only
 else
-    echo "❌ Hata: uv veya docker bulunamadı. Graphify çalıştırılamadı."
+    echo "❌ Hata: graphify bulunamadı."
     exit 1
 fi
 

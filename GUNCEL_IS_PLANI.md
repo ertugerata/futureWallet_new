@@ -1,8 +1,9 @@
-# FutureWallet – Güncel İş Planı (2026-11-25)
+# FutureWallet – Güncel İş Planı (2026-12-09)
 
-> **Kaynak:** `MVP.md`, `TODO.md`, `futurewallet_duzeltme_promptlar_v6.md`
+> **Kaynak:** `MVP.md`, `TODO.md`, `docs/archive/FUTUREWALLET_DUZELTME_PROMPTLARI_v6.md`
 > **Durum:** Sprint 1-4 tamamlandı, v5 doğrulaması 114/114 test + 10/10 hardening yeşil.
-> **Öncelik Sırası:** v6 Prompt'ları güvenlik seviyesine göre (Kritik \u2192 Y\u00fcksek \u2192 Orta).
+> **Güncel Test:** 157/159 geçiyor (2 hata: auth entegrasyonu + 413 middleware)
+> **Öncelik Sırası:** Prompt 8 kalanları (Auth + Web testleri)
 
 ---
 
@@ -152,7 +153,7 @@
 | Prompt 6 (UTC + 0/Null) | \u2705 **TAMAMLANDI** |
 | Prompt 7 (Asset Type + Form Birle\u015ftirme) | \u2705 **TAMAMLANDI** |
 | Prompt 8 (Mod\u00fcler API) | \ud83d\udfe1 **K\u0130SMEN TAMAMLANDI** |
-| Test ko\u015fu | **159/159 + 10/10 hardening** (core features passing, auth/web tests failing) |
+| Test ko\u015fu | **157/159 + 10/10 hardening** (core features passing, auth/web tests failing) |
 
 ---
 
