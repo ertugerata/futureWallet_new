@@ -7,6 +7,7 @@ Fiyat/geçmiş veri mock'lı, PB gerçek.
 from __future__ import annotations
 
 import subprocess
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -287,8 +288,9 @@ def test_mvp_md_no_conflicts() -> None:
 
 def test_todo_md_test_count_matches() -> None:
     """TODO.md'deki test sayısı pytest --collect-only sayısıyla eşleşmeli."""
+    # Use python -m pytest directly (works in CI without uv)
     result = subprocess.run(
-        ["uv", "run", "python", "-m", "pytest", "--collect-only", "-q"],
+        [sys.executable, "-m", "pytest", "--collect-only", "-q"],
         capture_output=True,
         text=True,
         cwd=Path.cwd(),
@@ -311,8 +313,10 @@ def test_todo_md_test_count_matches() -> None:
 
 def test_ruff_clean() -> None:
     """ruff check . hatasız olmalı."""
+    # Try ruff directly, fallback to python -m ruff
+    ruff_cmd = _get_tool_cmd("ruff")
     result = subprocess.run(
-        ["uv", "run", "ruff", "check", "."],
+        [*ruff_cmd, "check", "."],
         capture_output=True,
         text=True,
         cwd=Path.cwd(),
@@ -323,8 +327,9 @@ def test_ruff_clean() -> None:
 
 def test_ruff_format_clean() -> None:
     """ruff format --check . hatasız olmalı."""
+    ruff_cmd = _get_tool_cmd("ruff")
     result = subprocess.run(
-        ["uv", "run", "ruff", "format", "--check", "."],
+        [*ruff_cmd, "format", "--check", "."],
         capture_output=True,
         text=True,
         cwd=Path.cwd(),
@@ -335,11 +340,10 @@ def test_ruff_format_clean() -> None:
 
 def test_mypy_clean() -> None:
     """mypy hatasız olmalı."""
+    mypy_cmd = _get_tool_cmd("mypy")
     result = subprocess.run(
         [
-            "uv",
-            "run",
-            "mypy",
+            *mypy_cmd,
             "--ignore-missing-imports",
             "--follow-imports=skip",
             "api/",
@@ -352,3 +356,16 @@ def test_mypy_clean() -> None:
         check=False,
     )
     assert result.returncode == 0, f"mypy hatası: {result.stdout}"
+
+
+def _get_tool_cmd(tool: str) -> list[str]:
+    """Get command to run a tool, trying direct, then python -m, then uv run."""
+    import shutil
+
+    if shutil.which(tool):
+        return [tool]
+    # Try python -m
+    if tool in ("ruff", "mypy"):
+        return [sys.executable, "-m", tool]
+    # Fallback to uv run (local dev)
+    return ["uv", "run", tool]
