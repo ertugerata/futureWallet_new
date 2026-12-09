@@ -408,6 +408,8 @@ def get_transactions(
     asset_symbol: str | None = None,
     tx_type: str | None = None,
     limit: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
 ) -> list[dict]:
     """Kullanıcının işlem listesi (filtrelenmiş)."""
     client = get_client()
@@ -418,6 +420,10 @@ def get_transactions(
         conditions.append(pb_eq("asset_symbol", asset_symbol.upper()))
     if tx_type is not None:
         conditions.append(pb_eq("type", tx_type.upper()))
+    if start_date is not None:
+        conditions.append(pb_compare("timestamp", ">=", start_date))
+    if end_date is not None:
+        conditions.append(pb_compare("timestamp", "<=", end_date))
 
     filter_str = pb_filter(conditions)
     query_params: dict[str, Any] = {"filter": filter_str, "sort": "-timestamp"}

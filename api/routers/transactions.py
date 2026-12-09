@@ -67,6 +67,28 @@ async def create_transaction(
         raise HTTPException(status_code=500, detail=f"İşlem oluşturma hatası: {e}") from e
 
 
+@router.get("/{transaction_id}")
+async def get_transaction(
+    transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
+    pb: PocketBase = Depends(get_pb_user),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Tekil işlem kaydı (sahiplik kontrolü ile)."""
+    from services.ledger_service import get_transactions as srv_get_transactions
+
+    try:
+        # Get user's transactions and find the specific one
+        transactions = srv_get_transactions(user_id=current_user.id)
+        for tx in transactions:
+            if tx["id"] == transaction_id:
+                return tx
+        raise HTTPException(status_code=404, detail="İşlem bulunamadı")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"İşlem getirme hatası: {e}") from e
+
+
 @router.delete("/{transaction_id}", status_code=status.HTTP_200_OK)
 async def void_transaction(
     transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),

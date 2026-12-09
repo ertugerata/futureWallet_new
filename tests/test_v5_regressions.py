@@ -291,7 +291,7 @@ def test_todo_md_test_count_matches() -> None:
         ["uv", "run", "python", "-m", "pytest", "--collect-only", "-q"],
         capture_output=True,
         text=True,
-        cwd=Path("/home/ertugrulerata/Works/futureWallet_new"),
+        cwd=Path.cwd(),
         check=False,
     )
     # pytest --collect-only -q çıktısı: <N> tests collected
@@ -315,7 +315,7 @@ def test_ruff_clean() -> None:
         ["uv", "run", "ruff", "check", "."],
         capture_output=True,
         text=True,
-        cwd=Path("/home/ertugrulerata/Works/futureWallet_new"),
+        cwd=Path.cwd(),
         check=False,
     )
     assert result.returncode == 0, f"ruff check hatası: {result.stdout}"
@@ -327,7 +327,7 @@ def test_ruff_format_clean() -> None:
         ["uv", "run", "ruff", "format", "--check", "."],
         capture_output=True,
         text=True,
-        cwd=Path("/home/ertugrulerata/Works/futureWallet_new"),
+        cwd=Path.cwd(),
         check=False,
     )
     assert result.returncode == 0, f"ruff format hatası: {result.stdout}"
@@ -348,7 +348,7 @@ def test_mypy_clean() -> None:
         ],
         capture_output=True,
         text=True,
-        cwd=Path("/home/ertugrulerata/Works/futureWallet_new"),
+        cwd=Path.cwd(),
         check=False,
     )
     assert result.returncode == 0, f"mypy hatası: {result.stdout}"

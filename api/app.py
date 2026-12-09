@@ -226,14 +226,35 @@ def create_app() -> FastAPI:
     # Body size limit middleware (413 for large payloads)
     class BodySizeLimitMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
-            content_length = request.headers.get("content-length")
-            if content_length and int(content_length) > 64 * 1024:  # 64 KB limit
-                from fastapi.responses import JSONResponse
+            # Only check body size for methods that typically have a body
+            if request.method not in ("POST", "PUT", "PATCH"):
+                return await call_next(request)
 
-                return JSONResponse(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    content={"detail": "İstek gövdesi çok büyük"},
-                )
+            content_length = request.headers.get("content-length")
+            if content_length:
+                if int(content_length) > 64 * 1024:  # 64 KB limit
+                    from fastapi.responses import JSONResponse
+
+                    return JSONResponse(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        content={"detail": "İstek gövdesi çok büyük"},
+                    )
+            else:
+                # Chunked request - read body and check size
+                body = await request.body()
+                if len(body) > 64 * 1024:  # 64 KB limit
+                    from fastapi.responses import JSONResponse
+
+                    return JSONResponse(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        content={"detail": "İstek gövdesi çok büyük"},
+                    )
+
+                # Re-create request with body for downstream
+                async def receive():
+                    return {"type": "http.request", "body": body, "more_body": False}
+
+                request._receive = receive
             return await call_next(request)
 
     app.add_middleware(BodySizeLimitMiddleware)
