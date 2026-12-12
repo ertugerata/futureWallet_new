@@ -83,6 +83,10 @@ def test_shadow_position_user_isolation(api_client, make_user, pb_clean):
         },
         headers={"Authorization": f"Bearer {token_a}"},
     )
+    print(f"DEBUG: status={sp_resp.status_code}, body={sp_resp.text}")
+    print(f"DEBUG: content={sp_resp.content}")
+    if sp_resp.status_code != status.HTTP_201_CREATED:
+        raise AssertionError(f"Expected 201, got {sp_resp.status_code}: {sp_resp.text}")
     assert sp_resp.status_code == status.HTTP_201_CREATED
     sp_id = sp_resp.json()["id"]
 

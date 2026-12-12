@@ -133,3 +133,10 @@ APP_PORT: int = int(environ.get("APP_PORT", "8000"))
 # APP_ENV: Uygulama ortamı (development|production|staging).
 #   - Cookie Secure flag'i development'ta false, production'da true olur.
 APP_ENV: str = environ.get("APP_ENV", "development")
+# COOKIE_SECURE: HttpOnly cookie Secure flag'i.
+#   - development -> false (localhost HTTP), production -> true (HTTPS).
+#   - __Host- prefix sadece Secure=true ile çalışır.
+COOKIE_SECURE: bool = environ.get("COOKIE_SECURE", "false").lower() == "true"
+
+# LOGIN_RATE_LIMIT_PER_MINUTE: Giriş denemesi dakikada limit (IP + identity başına).
+LOGIN_RATE_LIMIT_PER_MINUTE: int = int(environ.get("LOGIN_RATE_LIMIT_PER_MINUTE", "5"))

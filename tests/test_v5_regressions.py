@@ -300,10 +300,19 @@ def test_todo_md_test_count_matches() -> None:
     output = result.stdout
     assert "passed" in output or "collected" in output or "tests" in output
 
+    # Parse collected count from pytest output
+    import re
+
+    match = re.search(r"(\d+)\s+tests?\s+collected", output)
+    collected_count = int(match.group(1)) if match else 0
+    assert collected_count > 0, "No tests collected"
+
     todo_path = Path("TODO.md")
     todo_content = todo_path.read_text()
-    # 114 test sayısı TODO.md'de geçmeli
-    assert "114" in todo_content
+    # The collected count should appear in TODO.md
+    assert str(collected_count) in todo_content, (
+        f"TODO.md does not contain test count {collected_count}"
+    )
 
 
 # ---------------------------------------------------------------------------

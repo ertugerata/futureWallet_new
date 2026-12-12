@@ -203,7 +203,7 @@ async function retroDecision(id, btn) {
   btn.disabled = true;
   btn.textContent = '…';
   try {
-    const r = await api(`/api/decisions/${id}/retrospective`, { method: 'POST' });
+    const r = await api(`/api/decisions/${id}/retrospective`, { method: 'POST', body: {} });
     toast('Retrospektif hazır', 'success');
     loadDecisions();
     return r;
@@ -216,7 +216,7 @@ async function retroDecision(id, btn) {
 
 async function closeDecision(id) {
   try {
-    await api(`/api/decisions/${id}/close`, { method: 'POST' });
+    await api(`/api/decisions/${id}/close`, { method: 'POST', body: {} });
     toast('Karar kapatıldı (REVIEWED)', 'success');
     loadDecisions();
   } catch (e) { toast('Kapatma: ' + e.message, 'error'); }

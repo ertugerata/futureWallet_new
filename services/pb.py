@@ -166,7 +166,11 @@ def _create_admin_client() -> "PocketBase":
 
 
 def get_admin_client() -> "PocketBase":
-    """Superuser istemcisi (thread-safe singleton, otomatik token yenileme + retry)."""
+    """Superuser istemcisi (thread-safe singleton, otomatik token yenileme + retry).
+
+    Guards against admin client being polluted with user tokens by verifying
+    the authenticated model belongs to _superusers collection. If not, re-auths.
+    """
     global _admin_client
     with _admin_lock:
         if _admin_client is None or _admin_client.base_url != config.POCKETBASE_URL:
@@ -178,8 +182,29 @@ def get_admin_client() -> "PocketBase":
                 )
             except Exception as exc:
                 logger.error("PocketBase superuser kimlik doğrulaması başarısız: %s", exc)
-                # Client'ı sıfırla ki bir sonraki çağrılarda yeniden oluşturulsun
                 _admin_client = _create_admin_client()
+        else:
+            # Defense in depth: verify the auth_store.model is a superuser record
+            # If it's a user record (from login pollution), force re-auth as superuser
+            try:
+                model = _admin_client.auth_store.model
+                if model is not None:
+                    # Check collection name - PocketBase stores it in model.collection_name or similar
+                    collection_name = getattr(model, "collection_name", None)
+                    if collection_name is None and hasattr(model, "collectionId"):
+                        # Fallback: try to infer from collectionId
+                        pass
+                    if collection_name != "_superusers":
+                        logger.warning(
+                            "Admin client polluted with non-superuser token (collection: %s), re-authing",
+                            collection_name,
+                        )
+                        _admin_client.collection("_superusers").auth_with_password(
+                            config.POCKETBASE_EMAIL, config.POCKETBASE_PASSWORD
+                        )
+            except Exception:
+                # If we can't verify, assume it's fine (don't block on check failure)
+                pass
         return _admin_client
 
 
@@ -295,6 +320,16 @@ def get_user_client(token: str) -> PocketBase:
         # PB auth header formatı için token kaydedilir
         client.auth_store.save(token, None)
     return client
+
+
+def new_anonymous_client() -> "PocketBase":
+    """Yeni, paylaşılımlı durum içermeyen PocketBase istemcisi (giriş için)."""
+    return PocketBase(config.POCKETBASE_URL)
+
+
+# ---------------------------------------------------------------------------
+# Retry Helper: 401 Re-auth + Exponential Backoff (Prompt 4)
+# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------

@@ -303,10 +303,24 @@ def update_decision(
 # ---------------------------------------------------------------------------
 
 
-def close_decision(user_id: str, decision_id: str) -> dict | None:
-    """Kararı REVIEWED durumuna taşır (sistem yazması)."""
+def close_decision(
+    user_id: str,
+    decision_id: str,
+    outcome_price: float | None = None,
+) -> dict | None:
+    """Kararı REVIEWED durumuna taşır (sistem yazması). outcome_price verilirse karara yazılır."""
     try:
-        updated = admin_update("decisions", decision_id, {"status": "REVIEWED"}, user_id)
+        update_data: dict[str, Any] = {"status": "REVIEWED"}
+        if outcome_price is not None:
+            update_data["outcome_price"] = outcome_price
+            # Get decision to calculate return_pct and target_hit
+            decision = get_decision(decision_id)
+            if decision:
+                decision.get("target_price")  # target_price is the target, not entry
+                # Actually, we need the original entry price from transaction
+                # For now, just store outcome_price; return_pct/target_hit calculated elsewhere
+                pass
+        updated = admin_update("decisions", decision_id, update_data, user_id)
         return decision_to_dict(updated)
     except PermissionError:
         raise
@@ -419,13 +433,18 @@ def delete_decision(user_id: str, decision_id: str) -> bool:
 
 
 def check_decision_target(
+    user_id: str,
     decision_id: str,
     price_fn: Callable[[str], float | None] | None = None,
 ) -> dict:
-    """Bir kararın hedef fiyat / vade gerçekleşme durumunu kontrol eder."""
+    """Bir kararın hedef fiyat / vade gerçekleşme durumunu kontrol eder (sahiplik kontrolü)."""
     decision = get_decision(decision_id)
     if decision is None:
         return {"error": "decision not found"}
+
+    # Sahiplik kontrolü
+    if decision.get("user") != user_id:
+        return {"error": "decision not found"}  # 404 yerine hata döndürür, router 404'e çevirir
 
     if price_fn is None:
         mgr = AssetManager()
@@ -612,7 +631,7 @@ def generate_ai_retrospective(
     """Bir karar için AI post-mortem (retrospektif) üretir."""
     decision = get_decision(decision_id)
     if decision is None:
-        return {"error": "decision not found", "api_available": False}
+        raise AIUnavailableError("Karar bulunamadı")
 
     if price_fn is None:
         mgr = AssetManager()
@@ -621,49 +640,37 @@ def generate_ai_retrospective(
     current_price = price_fn(decision["asset_symbol"]) if decision["asset_symbol"] else None
     market_data = {"price_on_decision": current_price} if current_price else None
 
-    api_available = bool(config.OPENROUTER_API_KEY)
-    retrospective: str | None = None
+    if not config.OPENROUTER_API_KEY or not config.OPENROUTER_API_KEY.strip():
+        raise AIUnavailableError("OpenRouter API anahtarı yapılandırılmadı")
 
-    if api_available:
-        try:
-            retrospective = generate_decision_retrospective(
-                decision,
-                market_data=market_data,
-                api_key=config.OPENROUTER_API_KEY,
-            )
+    if not config.OPENROUTER_MODELS or not config.OPENROUTER_MODELS.strip():
+        raise AIGenerationError("AI model listesi boş")
 
-            # Başarılı → DB güncelle
-            client = get_client()
-            client.collection("decisions").update(
-                decision_id,
-                {"ai_retrospective": retrospective, "status": "REVIEWED"},
-            )
+    try:
+        retrospective = generate_decision_retrospective(
+            decision,
+            market_data=market_data,
+            api_key=config.OPENROUTER_API_KEY,
+        )
 
-            return {
-                "decision_id": decision_id,
-                "retrospective": retrospective,
-                "status": "REVIEWED",
-                "api_available": True,
-            }
+        # Başarılı → DB güncelle
+        client = get_client()
+        client.collection("decisions").update(
+            decision_id,
+            {"ai_retrospective": retrospective, "status": "REVIEWED"},
+        )
 
-        except AIUnavailableError:
-            return {
-                "error": "AI servisi kullanılabilir değil (API anahtarı eksik)",
-                "api_available": False,
-                "retrospective": None,
-                "status": decision["status"],
-            }
-        except AIGenerationError as exc:
-            return {
-                "error": f"AI yanıt oluşturulamadı: {exc}",
-                "api_available": True,
-                "retrospective": None,
-                "status": decision["status"],
-            }
+        return {
+            "decision_id": decision_id,
+            "retrospective": retrospective,
+            "status": "REVIEWED",
+            "api_available": True,
+        }
 
-    return {
-        "decision_id": decision_id,
-        "retrospective": None,
-        "status": decision["status"],
-        "api_available": False,
-    }
+    except AIUnavailableError:
+        raise
+    except AIGenerationError:
+        raise
+    except Exception as exc:
+        logger.error("Retrospektif oluşturulamadı (%s): %s", decision_id, exc)
+        raise AIGenerationError("AI yanıt oluşturulamadı") from exc

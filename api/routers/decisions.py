@@ -9,6 +9,7 @@ from pocketbase import PocketBase
 
 from api.dependencies import (
     check_retrospective_rate_limit_dependency,
+    csrf_protect,
     get_current_user,
     get_pb_admin,
     get_pb_user,
@@ -24,7 +25,7 @@ from api.schemas import (
 router = APIRouter(prefix="/api/decisions", tags=["decisions"])
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(csrf_protect)])
 async def create_decision(
     body: DecisionCreateRequest,
     pb: PocketBase = Depends(get_pb_admin),
@@ -111,7 +112,7 @@ async def get_decision(
     return decision
 
 
-@router.put("/{decision_id}")
+@router.put("/{decision_id}", dependencies=[Depends(csrf_protect)])
 async def update_decision(
     decision_id: str,
     body: DecisionUpdateRequest,
@@ -135,7 +136,7 @@ async def update_decision(
         raise HTTPException(status_code=500, detail=f"Karar güncelleme hatası: {e}") from e
 
 
-@router.delete("/{decision_id}")
+@router.delete("/{decision_id}", dependencies=[Depends(csrf_protect)])
 async def delete_decision(
     decision_id: str,
     pb: PocketBase = Depends(get_pb_admin),
@@ -156,10 +157,10 @@ async def delete_decision(
         raise HTTPException(status_code=500, detail=f"Karar silme hatası: {e}") from e
 
 
-@router.post("/{decision_id}/close")
+@router.post("/{decision_id}/close", dependencies=[Depends(csrf_protect)])
 async def close_decision(
     decision_id: str,
-    body: DecisionCloseRequest,
+    body: DecisionCloseRequest | None = None,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -170,14 +171,16 @@ async def close_decision(
         result = svc_close_decision(
             user_id=current_user.id,
             decision_id=decision_id,
-            outcome_price=body.outcome_price,
+            outcome_price=body.outcome_price if body else None,
         )
         return result
+    except PermissionError:
+        raise HTTPException(status_code=404, detail="Kaynak bulunamadı")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Karar kapatma hatası: {e}") from e
 
 
-@router.post("/{decision_id}/target-check")
+@router.get("/{decision_id}/target-check")
 async def check_decision_target(
     decision_id: str,
     pb: PocketBase = Depends(get_pb_user),
@@ -191,15 +194,42 @@ async def check_decision_target(
             user_id=current_user.id,
             decision_id=decision_id,
         )
+        if result.get("error") == "decision not found":
+            raise HTTPException(status_code=404, detail="Kaynak bulunamadı")
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Hedef kontrol hatası: {e}") from e
 
 
-@router.post("/{decision_id}/retrospective")
+@router.post("/{decision_id}/evaluate", dependencies=[Depends(csrf_protect)])
+async def evaluate_decision(
+    decision_id: str,
+    pb: PocketBase = Depends(get_pb_admin),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Kararın sonucunu ölçer: outcome_price/outcome_return_pct/target_hit hesapla, status=REVIEWED."""
+    from services.decision_service import evaluate_decision as svc_evaluate_decision
+
+    try:
+        result = svc_evaluate_decision(
+            user_id=current_user.id,
+            decision_id=decision_id,
+        )
+        if result is None:
+            raise HTTPException(status_code=404, detail="Kaynak bulunamadı")
+        return result
+    except PermissionError:
+        raise HTTPException(status_code=404, detail="Kaynak bulunamadı")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Karar değerlendirme hatası: {e}") from e
+
+
+@router.post("/{decision_id}/retrospective", dependencies=[Depends(csrf_protect)])
 async def generate_retrospective(
     decision_id: str,
-    body: DecisionRetrospectiveRequest,
+    body: DecisionRetrospectiveRequest | None = None,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
     _rate_limit: None = Depends(check_retrospective_rate_limit_dependency),
@@ -212,29 +242,14 @@ async def generate_retrospective(
     # Sahiplik kontrolü
     decision = svc_get_decision(decision_id)
     if decision is None or decision.get("user") != current_user.id:
-        raise HTTPException(status_code=404, detail="Karar bulunamadı")
+        raise HTTPException(status_code=404, detail="Kaynak bulunamadı")
 
     try:
-        result = svc_generate_ai_retrospective(
-            decision_id=decision_id,
-        )
-        if not result.get("api_available", True):
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=result.get("error", "AI servisi kullanılabilir değil"),
-            )
+        result = svc_generate_ai_retrospective(decision_id)
         return result
-    except AIUnavailableError as e:
+    except (AIGenerationError, AIUnavailableError) as e:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=e.public_message,
+            status_code=503, detail="AI servisi geçici olarak kullanılamıyor"
         ) from e
-    except AIGenerationError as e:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=e.public_message,
-        ) from e
-    except HTTPException:
-        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Retrospektif hatası: {e}") from e

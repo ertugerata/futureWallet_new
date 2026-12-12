@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pocketbase import PocketBase
 
-from api.dependencies import get_current_user, get_pb_user
+from api.dependencies import csrf_protect, get_current_user, get_pb_user
 from api.schemas import (
     BenchmarkCompareRequest,
     CurrentUser,
@@ -44,7 +44,7 @@ async def get_snapshot(
         raise HTTPException(status_code=500, detail=f"Snapshot hatası: {e}") from e
 
 
-@router.post("/time-travel")
+@router.post("/time-travel", dependencies=[Depends(csrf_protect)])
 async def time_travel(
     body: TimeTravelRequest,
     pb: PocketBase = Depends(get_pb_user),
@@ -65,7 +65,7 @@ async def time_travel(
         raise HTTPException(status_code=500, detail=f"Time-travel hatası: {e}") from e
 
 
-@router.post("/real-valuation")
+@router.post("/real-valuation", dependencies=[Depends(csrf_protect)])
 async def real_valuation(
     body: RealValuationRequest,
     pb: PocketBase = Depends(get_pb_user),
@@ -87,7 +87,7 @@ async def real_valuation(
         raise HTTPException(status_code=500, detail=f"Reel değerleme hatası: {e}") from e
 
 
-@router.post("/benchmark")
+@router.post("/benchmark", dependencies=[Depends(csrf_protect)])
 async def benchmark_compare(
     body: BenchmarkCompareRequest,
     pb: PocketBase = Depends(get_pb_user),

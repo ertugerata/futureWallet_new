@@ -17,11 +17,12 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+# Import error handlers
+from api.exceptions import register_exception_handlers
 from config import (
     ALLOWED_HOSTS,
     ALLOWED_ORIGINS,
@@ -223,45 +224,74 @@ def create_app() -> FastAPI:
 
     app.add_middleware(RateLimitHeadersMiddleware)
 
-    # Body size limit middleware (413 for large payloads)
+    # Body size limit middleware (413 for large payloads) - ASGI level
     class BodySizeLimitMiddleware(BaseHTTPMiddleware):
+        """Middleware that enforces max body size by wrapping receive().
+
+        Counts bytes as they stream in, works for both Content-Length and
+        chunked transfer encoding. Rejects early when limit exceeded.
+        """
+
+        def __init__(self, app, max_bytes: int = 64 * 1024):
+            super().__init__(app)
+            self.max_bytes = max_bytes
+
         async def dispatch(self, request: Request, call_next):
             # Only check body size for methods that typically have a body
             if request.method not in ("POST", "PUT", "PATCH"):
                 return await call_next(request)
 
+            # Check Content-Length header first (fast path)
             content_length = request.headers.get("content-length")
             if content_length:
-                if int(content_length) > 64 * 1024:  # 64 KB limit
-                    from fastapi.responses import JSONResponse
+                try:
+                    if int(content_length) > self.max_bytes:
+                        from fastapi.responses import JSONResponse
 
-                    return JSONResponse(
-                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        content={"detail": "İstek gövdesi çok büyük"},
-                    )
-            else:
-                # Chunked request - read body and check size
-                body = await request.body()
-                if len(body) > 64 * 1024:  # 64 KB limit
-                    from fastapi.responses import JSONResponse
+                        return JSONResponse(
+                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                            content={"detail": "İstek gövdesi çok büyük"},
+                        )
+                except ValueError:
+                    pass  # Invalid header, let streaming handle it
 
-                    return JSONResponse(
-                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        content={"detail": "İstek gövdesi çok büyük"},
-                    )
+            # Wrap request._receive to count streaming bytes
+            original_receive = request._receive
+            bytes_received = 0
 
-                # Re-create request with body for downstream
-                async def receive():
-                    return {"type": "http.request", "body": body, "more_body": False}
+            async def receive_wrapper():
+                nonlocal bytes_received
+                message = await original_receive()
+                if message["type"] == "http.request":
+                    body = message.get("body", b"")
+                    bytes_received += len(body)
+                    if bytes_received > self.max_bytes:
+                        from fastapi.responses import JSONResponse
 
-                request._receive = receive
-            return await call_next(request)
+                        response = JSONResponse(
+                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                            content={"detail": "İstek gövdesi çok büyük"},
+                        )
+                        # Store response on request state so it can be returned
+                        request.state._body_limit_exceeded_response = response
+                        # Return empty body to signal end
+                        return {"type": "http.request", "body": b"", "more_body": False}
+                return message
+
+            request._receive = receive_wrapper
+            response = await call_next(request)
+
+            # Check if we set a 413 response
+            if hasattr(request.state, "_body_limit_exceeded_response"):
+                return request.state._body_limit_exceeded_response
+
+            return response
 
     app.add_middleware(BodySizeLimitMiddleware)
 
     # Health check endpoint (router'dan önce)
     @app.get("/health")
-    async def health_check():
+    def health_check():
         """Sağlık kontrolü - PB bağlantı testi."""
         try:
             admin = get_admin_client()
@@ -272,18 +302,8 @@ def create_app() -> FastAPI:
 
         return {"status": "ok", "pb": pb_status}
 
-    # 404 handler for API
-    @app.exception_handler(404)
-    async def not_found_handler(request: Request, exc: HTTPException):
-        if request.url.path.startswith("/api/"):
-            return JSONResponse(
-                status_code=404,
-                content={"detail": "Endpoint bulunamadı"},
-            )
-        return JSONResponse(
-            status_code=404,
-            content={"detail": "Sayfa bulunamadı"},
-        )
+    # Register centralized exception handlers
+    register_exception_handlers(app)
 
     # Router'ları kaydet
     app.include_router(auth.router)

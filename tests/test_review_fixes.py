@@ -121,7 +121,7 @@ def test_shadow_position_rejects_foreign_decision(api_client, make_user, pb_clea
         },
         headers={"Authorization": f"Bearer {token_a}"},
     )
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.pb
@@ -139,7 +139,7 @@ def test_shadow_position_rejects_missing_decision(api_client, make_user, pb_clea
         },
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.pb

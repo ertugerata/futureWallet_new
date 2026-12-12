@@ -27,6 +27,13 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
+class LoginRequest(BaseModel):
+    """Giriş isteği (JSON body)."""
+
+    identity: str = Field(min_length=3, max_length=254, description="E-posta veya kullanıcı adı")
+    password: str = Field(min_length=8, max_length=128, description="Parola")
+
+
 class TransactionCreateRequest(BaseModel):
     asset_symbol: str = Field(
         pattern=r"^[A-Z0-9.=^\-/]{1,20}$",
@@ -223,6 +230,7 @@ __all__ = [
     "DecisionUpdateRequest",
     "ErrorResponse",
     "HealthResponse",
+    "LoginRequest",
     "MacroRefreshRequest",
     "MonteCarloRequest",
     "NarrativeRequest",

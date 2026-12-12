@@ -7,7 +7,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pocketbase import PocketBase
 
-from api.dependencies import get_current_user, get_pb_admin, get_pb_user
+from api.dependencies import csrf_protect, get_current_user, get_pb_admin, get_pb_user
 from api.schemas import CurrentUser, TransactionCreateRequest
 
 router = APIRouter(prefix="/api/transactions", tags=["transactions"])
@@ -40,7 +40,7 @@ async def list_transactions(
         raise HTTPException(status_code=500, detail=f"İşlem listesi hatası: {e}") from e
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(csrf_protect)])
 async def create_transaction(
     body: TransactionCreateRequest,
     pb: PocketBase = Depends(get_pb_admin),
@@ -89,7 +89,9 @@ async def get_transaction(
         raise HTTPException(status_code=500, detail=f"İşlem getirme hatası: {e}") from e
 
 
-@router.delete("/{transaction_id}", status_code=status.HTTP_200_OK)
+@router.delete(
+    "/{transaction_id}", status_code=status.HTTP_200_OK, dependencies=[Depends(csrf_protect)]
+)
 async def void_transaction(
     transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
     pb: PocketBase = Depends(get_pb_admin),

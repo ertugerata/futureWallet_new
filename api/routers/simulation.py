@@ -9,6 +9,7 @@ from pocketbase import PocketBase
 
 from api.dependencies import (
     check_narrative_rate_limit_dependency,
+    csrf_protect,
     get_current_user,
     get_pb_admin,
     get_pb_user,
@@ -95,7 +96,7 @@ async def monte_carlo(
         raise HTTPException(500, detail=f"Monte Carlo hatası: {e}") from e
 
 
-@router.post("/stress-test")
+@router.post("/stress-test", dependencies=[Depends(csrf_protect)])
 async def stress_test(
     body: StressTestRequest,
     pb: PocketBase = Depends(get_pb_user),
@@ -122,7 +123,7 @@ async def stress_test(
         raise HTTPException(500, detail=f"Stres testi hatası: {e}") from e
 
 
-@router.post("/narrative")
+@router.post("/narrative", dependencies=[Depends(csrf_protect)])
 async def narrative(
     request: Request,
     body: NarrativeRequest,
@@ -158,7 +159,9 @@ async def narrative(
 counterfactual_router = APIRouter(prefix="/api/counterfactual", tags=["counterfactual"])
 
 
-@counterfactual_router.post("/shadow-positions", status_code=status.HTTP_201_CREATED)
+@counterfactual_router.post(
+    "/shadow-positions", status_code=status.HTTP_201_CREATED, dependencies=[Depends(csrf_protect)]
+)
 async def create_shadow_position(
     body: ShadowPositionCreateRequest,
     pb: PocketBase = Depends(get_pb_admin),
@@ -168,6 +171,9 @@ async def create_shadow_position(
     from services.counterfactual_service import create_shadow_position as svc_create_shadow_position
 
     try:
+        print(
+            f"DEBUG ENDPOINT: user={current_user.id}, decision={body.decision_id}, symbol={body.asset_symbol}, type={body.shadow_type}, entry_price={body.entry_price}, quantity={body.quantity}, entry_date={body.entry_date}, exit_date={body.exit_date}"
+        )
         result = svc_create_shadow_position(
             user_id=current_user.id,
             decision_id=body.decision_id,
@@ -179,10 +185,15 @@ async def create_shadow_position(
             exit_date=body.exit_date,
             asset_type=body.asset_type,
         )
+        print(f"DEBUG ENDPOINT: result={result}")
         return result
     except ValueError as e:
+        print(f"DEBUG ENDPOINT: ValueError={e}")
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except PermissionError:
+        raise HTTPException(status_code=404, detail="Kaynak bulunamadı")
     except Exception as e:
+        print(f"DEBUG ENDPOINT: Exception={e}")
         raise HTTPException(500, detail=f"Gölge pozisyon oluşturma hatası: {e}") from e
 
 
@@ -221,7 +232,7 @@ async def counterfactual_compare(
         raise HTTPException(500, detail=f"Counterfactual kıyaslama hatası: {e}") from e
 
 
-@counterfactual_router.delete("/shadow-positions/{shadow_id}")
+@counterfactual_router.delete("/shadow-positions/{shadow_id}", dependencies=[Depends(csrf_protect)])
 async def delete_shadow_position(
     shadow_id: str,
     pb: PocketBase = Depends(get_pb_admin),

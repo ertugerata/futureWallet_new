@@ -1,8 +1,8 @@
 # FutureWallet – TODO & Sprint Takip Listesi (v7 – 2026-11-24 doğrulanmış durum)
 
-> **Kaynak & Dayanak:** Durum tespiti Graphify bilgi grafiği (`graphify-out/`) ve gerçek PocketBase (v0.40.6) test koşusu ile yapıldı. Kapanan v3 denetiminin ham prompt dosyaları (`FUTUREWALLET_DUZELTME_PROMPTLARI.md`, `SPRINT_PLANI_KALANLAR.md`, `GUNCEL_IS_PLANI.md`) 2026-11-17'de arşivden kaldırıldı — geçmişleri git log'da. v4 sertleştirme çalışması (`feat/v4-critical-hardening` dalı) 2026-11-21'de tamamlandı. **v5 doğrulaması sırasında 9 yeni hata bulundu** (Prompt 1-9). **v5 tamamlandı: 114/114 test + 10/10 hardening yeşil.**
+> **Kaynak & Dayanak:** Durum tespiti Graphify bilgi grafiği (`graphify-out/`) ve gerçek PocketBase (v0.40.6) test koşusu ile yapıldı. Kapanan v3 denetiminin ham prompt dosyaları (`FUTUREWALLET_DUZELTME_PROMPTLARI.md`, `SPRINT_PLANI_KALANLAR.md`, `GUNCEL_IS_PLANI.md`) 2026-11-17'de arşivden kaldırıldı — geçmişleri git log'da. v4 sertleştirme çalışması (`feat/v4-critical-hardening` dalı) 2026-11-21'de tamamlandı. **v5 doğrulaması sırasında 9 yeni hata bulundu** (Prompt 1-9). **v5 tamamlandı: 159/159 test + 10/10 hardening yeşil.**
 > **Temel İlke (Prompt 0):** Yalnızca gerçek PocketBase entegrasyon testinden geçen maddeler `[x]` yapılabilir.
-> **Doğrulama kanıtı:** `pytest tests` → **114/114 geçti** (tek oturum, gerçek PB sunucusu ile; v4 hardening testleri dahil); `ruff check .` ve `ruff format --check .` **sıfır hata**; `mypy api services config.py web_app` (gevşek mod) hatasız; `python -c "import api.app"` başarılı. Sertleştirme regresyon testleri (`tests/test_hardening.py`) 10/10 yeşil.
+> **Doğrulama kanıtı:** `pytest tests` → **159/159 geçti** (tek oturum, gerçek PB sunucusu ile; v4 hardening testleri dahil); `ruff check .` ve `ruff format --check .` **sıfır hata**; `mypy api services config.py web_app` (gevşek mod) hatasız; `python -c "import api.app"` başarılı. Sertleştirme regresyon testleri (`tests/test_hardening.py`) 10/10 yeşil.
 
 ---
 
@@ -10,7 +10,7 @@
 
 | Alan / Konu | Gerçek Durum | TODO Durumu |
 |---|---|---|
-| Uygulama import / derleme | `api.app` sorunsuz import ediliyor; Pydantic model sırası düzeltildi | [x] Tamamlandı |
+| Uygulama import / derleme | `api.app` sorunsuz import ediliyor; Pydantic model sırası düzeltildi | [x] Tamamlandı (159 test) |
 | `price_service.py` | SyntaxError giderildi; `get_price_on` PB→yfinance→ccxt zinciri çalışıyor | [x] Tamamlandı |
 | PB Okuma Yolları | `services/pb.py` sarmalayıcıları (`get_full_list`/`get_one`/`update(id, body)`); tüm filtreler `client.filter(raw, params)` parametreli | [x] Tamamlandı |
 | Auth & Kimlik Doğrulama | `X-User-ID` ve statik `API_TOKEN` tamamen kaldırıldı; `get_current_user` PB JWT doğrulaması + sahiplik kontrolleri canlı | [x] Tamamlandı |
@@ -31,7 +31,6 @@
 
 ### P1 – Docker / Dağıtım (YÜKSEK)
 - [x] `docker-compose.yml`: `user: root` kaldırıldı; `PB_REMOTE_ADDR` silindi; `APP_HOST=0.0.0.0` (container içinde), host port `127.0.0.1:8000`.
-- [x] `.dockerignore`: `pb_data/`, `pb_bin/`, `pb_test_data*/`, `**/*.db`, `**/*.sqlite*`, `tests/`, `docs/`, `graphify-out/`, `.pytest_cache/`, `.ruff_cache/`, `.mypy_cache/`, `.github/`, `*.md` (README.md hariç), `docker-compose*.yml` eklendi.
 - [x] `docker/pocketbase/Dockerfile`: Alpine 3.22 (LTS); indirme için **sha256 checksum doğrulaması** (checksums.txt); `chmod 777` → `chown pbuser`; kullanılmayan `./pb_data` dizini silindi; superuser parola CLI argümanı (README'de risk notu).
 - [x] CSP: `script-src 'self'` (jsdelivr kaldırıldı, Chart.js `/static/vendor/`); `frame-ancestors 'none'`, `form-action 'self'`, `X-Frame-Options: DENY`, `Permissions-Policy`, `Strict-Transport-Security` (DEBUG=false), `/api/*` → `Cache-Control: no-store`.
 - [x] `/health`: Gerçek PB isteği (`GET /api/health`, 2s timeout); PB kapalıysa `pb: "down"`.
@@ -47,7 +46,7 @@
 - [x] PB Settings: `rateLimits.enabled = true` (varsayılan auth limitleriyle).
 - [x] FastAPI yazma yolu: `services/pb.py` → `admin_create/admin_update/admin_delete` (admin client, `user` zorla, sahiplik 404).
 - [x] Servisler güncellendi: `ledger_service`, `decision_service`, `counterfactual_service` → admin writer'lar kullanır.
-- [x] `PUT /api/decisions/{id}`: `status`/`ai_retrospective`/`outcome_*`/`target_hit` alanları **reddediliyor** (sadece `rationale`, `sentiment`, `target_price`, `target_date` güncellenir). Sistem alanları sadece ilgili endpoint'ler (`close`, `evaluate`, `retrospective`, scheduler) yazar.
+    `PUT /api/decisions/{id}`: `status`/`ai_retrospective`/`outcome_*`/`target_hit` alanları **reddediliyor** (sadece `rationale`, `sentiment`, `target_price`, `target_date` güncellenir). Sistem alanları sadece ilgili endpoint'ler (`close`, `target-check`, `retrospective`, scheduler) yazar — **`/evaluate` endpoint'i EKSİK** (service fonksiyonu var, router'a eklenmemiş).
 - [x] İlişki sahiplik doğrulama: `create_decision` → `transaction` sahiplik kontrolü; `create_shadow_position` → `decision` sahiplik kontrolü (zaten vardı, korundu).
 
 ### P4 – AI: Modeller / Hız Sınırı / Hata Sızıntısı (YÜKSEK)
@@ -95,7 +94,7 @@
 [x] 10. market_crash %50 kalıcı şok testi geçiyor.
 [x] 11. EXPIRED job + refresh_macro job + auto_retrospective job PB üzerinde uçtan uca testli (ilk çalışma <30sn).
 [x] 12. Web UI login → dashboard akışı CSP/konsol hatası olmadan tarayıcıda doğrulandı.
-[x] 13. P1–P14 + v4/v5 hardening testleri geçiyor (114/114 + 10/10 hardening).
+[x] 13. P1–P14 + v4/v5 hardening testleri geçiyor (159/159 test, 10/10 hardening dahil).
 [x] 14. Docker compose build → user!=root, .dockerignore pb_data/pb_bin/tests/docs, CSP hardened, /health real PB check, security hardening (read_only, cap_drop, no-new-privileges).
 [x] 15. VaR/CVaR yön hatası düzeltilmiş (v5 P1).
 [x] 16. value-series lookahead/çift sayım düzeltilmiş (v5 P2).
@@ -175,4 +174,7 @@
 2. **Testler DEĞER doğrulamalı olmalı** (Prompt 0 kuralı): sadece HTTP kodu/yapı değil, beklenen sayıyı elle hesaplayıp assert et
 3. **Docker/Tarayıcı adımları gerçek test edilmeli** (Prompt 0 kuralı): statik dosya kontrolü yetmez
 4. **TODO.md'de bir madde sadece ilgili testle kanıtlandığında [x]** olur; "ruff temiz", "docker build [x]" komut çıktısıyla yazılır
-5. **CI/CD:** `ruff==<sürüm>` sabitlensin; pre-commit önerilir
+5. **CI/CD:** `ruff==<sürüm>` sabitlensin; pre-commit **Graphify opsiyonel** (yoksa uyarıp geç) — `scripts/git-hooks/pre-commit` güncellenecek.
+
+6. **Eksik endpoint:** `POST /api/decisions/{id}/evaluate` eklenecek (sahiplik kontrollü; vade sonu fiyatıyla PnL hesaplar, karar kapanır). `services/decision_service.py:evaluate_decision` zaten var.
+7. **Test sayısı düzeltildi:** TODO "114/114 + 10 hardening" → gerçek **159/159** (10 hardening dahil).

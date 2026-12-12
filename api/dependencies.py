@@ -15,6 +15,7 @@ from pocketbase import PocketBase
 
 from config import (
     ALLOWED_ORIGINS,
+    COOKIE_SECURE,
     TRUSTED_PROXIES,
 )
 from services.ai_service import _check_ai_rate_limit
@@ -103,7 +104,7 @@ def _extract_token_from_request(request: Request) -> str | None:
     return None
 
 
-async def get_current_user_hybrid(request: Request) -> dict | None:
+def get_current_user_hybrid(request: Request) -> dict | None:
     """Hibrit auth: Bearer token (API) VEYA HttpOnly cookie (Web UI).
 
     Returns:
@@ -136,9 +137,9 @@ async def get_current_user_hybrid(request: Request) -> dict | None:
         return None
 
 
-async def get_current_user(request: Request) -> CurrentUser:
+def get_current_user(request: Request) -> CurrentUser:
     """Hibrit auth: Bearer token (API) VEYA HttpOnly cookie (Web UI)."""
-    user = await get_current_user_hybrid(request)
+    user = get_current_user_hybrid(request)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -152,9 +153,9 @@ async def get_current_user(request: Request) -> CurrentUser:
     )
 
 
-async def get_optional_current_user(request: Request) -> Optional[CurrentUser]:
+def get_optional_current_user(request: Request) -> Optional[CurrentUser]:
     """Opsiyonel auth: kullanıcı yoksa None döner."""
-    user = await get_current_user_hybrid(request)
+    user = get_current_user_hybrid(request)
     if user is None:
         return None
     return CurrentUser(
@@ -214,34 +215,102 @@ def check_value_series_rate_limit_dependency(user: CurrentUser = Depends(get_cur
         )
 
 
-def verify_csrf_origin(request: Request) -> None:
-    """Cookie tabanlı isteklerde CSRF koruması: Origin/Referer kontrolü."""
-    origin = request.headers.get("origin")
-    referer = request.headers.get("referer")
-    x_requested_with = request.headers.get("x-requested-with")
+def _parse_origin(origin: str) -> tuple[str, str, int | None] | None:
+    """Parse origin into (scheme, host, port) for exact matching."""
+    try:
+        from urllib.parse import urlparse
 
-    # API token (Bearer) ile gelen istekler için CSRF gerekmez
+        parsed = urlparse(origin)
+        if not parsed.scheme or not parsed.netloc:
+            return None
+        host = parsed.hostname or ""
+        port = parsed.port
+        return (parsed.scheme.lower(), host.lower(), port)
+    except Exception:
+        return None
+
+
+def _origin_allowed(origin: str, allowed_origins: set[str]) -> bool:
+    """Check if origin exactly matches one of the allowed origins (scheme, host, port)."""
+    parsed = _parse_origin(origin)
+    if parsed is None:
+        return False
+    for allowed in allowed_origins:
+        allowed_parsed = _parse_origin(allowed)
+        if allowed_parsed and allowed_parsed == parsed:
+            return True
+    return False
+
+
+def csrf_protect(request: Request) -> None:
+    """CSRF protection for cookie-based authentication on unsafe methods.
+
+    Rules:
+    - Only applies to unsafe methods (POST, PUT, PATCH, DELETE)
+    - Only applies when authentication is via cookie (no Bearer token)
+    - Requires exact Origin match with ALLOWED_ORIGINS (scheme, host, port)
+    - If no Origin, checks Referer with exact match
+    - Also requires X-Requested-With: XMLHttpRequest header (defense in depth)
+    - Bearer token requests are exempt
+    """
+    # Only protect unsafe methods
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return
+
+    # Exempt Bearer token authentication
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("bearer "):
         return
 
-    # Cookie tabanlı isteklerde Origin/Referer veya X-Requested-With gerekli
-    allowed_origins = {o.strip() for o in ALLOWED_ORIGINS.split(",") if o.strip()}
-    if allowed_origins:
-        if origin and origin in allowed_origins:
-            return
-        if referer:
-            for allowed in allowed_origins:
-                if referer.startswith(allowed.rstrip("/")):
-                    return
-
-    # Fallback: X-Requested-With header'ı
-    if x_requested_with == "XMLHttpRequest":
+    # Check for cookie-based auth (fw_session or __Host-fw_session)
+    cookie_name = "__Host-fw_session" if COOKIE_SECURE else "fw_session"
+    cookie_token = request.cookies.get(cookie_name)
+    if not cookie_token:
+        # No cookie auth, skip CSRF (might be unauthenticated endpoint)
         return
 
+    # Cookie-based auth: enforce CSRF
+    allowed_origins = {o.strip() for o in ALLOWED_ORIGINS.split(",") if o.strip()}
+    if not allowed_origins:
+        # No allowed origins configured, deny all cookie-based unsafe requests
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF koruması: ALLOWED_ORIGINS yapılandırılmamış",
+        )
+
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    x_requested_with = request.headers.get("x-requested-with")
+
+    # Require X-Requested-With: XMLHttpRequest (defense in depth)
+    if x_requested_with != "XMLHttpRequest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF koruması: X-Requested-With başlığı eksik",
+        )
+
+    # Check Origin first (exact match)
+    if origin:
+        if not _origin_allowed(origin, allowed_origins):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CSRF koruması: geçersiz Origin",
+            )
+        return
+
+    # No Origin, check Referer (exact match)
+    if referer:
+        if not _origin_allowed(referer, allowed_origins):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CSRF koruması: geçersiz Referer",
+            )
+        return
+
+    # No Origin and no Referer
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="CSRF koruması: geçersiz origin/referer",
+        detail="CSRF koruması: Origin/Referer başlığı eksik",
     )
 
 

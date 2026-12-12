@@ -1,54 +1,51 @@
 """
-FutureWallet - Gölge Portföy / What-If Motoru (Counterfactual Engine)
-======================================================================
-Gerçek portföy ile "gölge portföy" (alınmayan/satılan pozisyonların
-paralel takibi) kıyaslaması ve fırsat maliyeti hesabı.
+Counterfactual Service – Gölge Portföy ve 'Ne Olurdu?' Analizi
+================================================================
 
-PocketBase `shadow_portfolios` koleksiyonu üzerinde çalışır.
-Prompt 10 ile uyumludur.
+Bu modül, kullanıcının bir karar verdiği anda portföy durumunu "dondurur" ve
+sonradan "Ne olurdu?" (what-if) senaryoları çalıştırmak için gölge pozisyonlar
+oluşturur, listeler ve karşılaştırır.
+
+Temel Kavramlar:
+- Shadow Position (Gölge Pozisyon): Bir karar anında portföydeki bir varlığın
+  miktarını ve giriş fiyatını kaydeden, gelecekte karşılaştırma için kullanılan
+  salt-okunur kayıt.
+- HELD_INSTEAD: Karar "SELL" ise (varlık satıldı), gerçek portföyde nakit kaldığı
+  için gölge portföyde varlığı "tutmuş gibi" sayar.
+- BOUGHT_INSTEAD: Karar "BUY" ise (varlık alındı), gerçek portföyde varlık eklendiği
+  için gölge portföyde "alınmamış gibi" sayar (nakit tutar).
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Any
 
+from pocketbase.errors import ClientResponseError
+
 from services.asset_types import guess_asset_type
 from services.decision_service import get_decision
-from services.multi_asset_manager import AssetManager
-from services.pb import admin_create, get_client, pb_eq, pb_filter
+from services.pb import get_client
 from services.price_service import get_price_on
 from services.utils import utc_today
 
-logger = logging.getLogger(__name__)
-
 # --------------------------------------------------------------------
-# Tip tanımları
-# --------------------------------------------------------------------
-
-ShadowPosition = dict[str, Any]
-ComparisonResult = dict[str, Any]
-
-
-# --------------------------------------------------------------------
-# Fiyat çekme yardımcıları
+# 1. Yardımcı: Tek Varlık Fiyatı
 # --------------------------------------------------------------------
 
 
-def _default_price_fn(symbol: str, asset_type: str | None = None) -> float | None:
-    """AssetManager veya price_service ile güncel fiyat."""
-    atype = asset_type or guess_asset_type(symbol)
-    price = get_price_on(symbol, atype, utc_today())
-    if price is not None:
-        return price
-    mgr = AssetManager()
-    return mgr.get_price(symbol, atype)
+def _get_price(
+    symbol: str, asset_type: str, as_of: date, price_fn: Callable[[str], float | None] | None
+) -> float | None:
+    """Fiyat fonksiyonu veya price_service ile fiyat getir."""
+    if price_fn:
+        return price_fn(symbol)
+    return get_price_on(symbol, asset_type, as_of)
 
 
 # --------------------------------------------------------------------
-# 1. Gölge Pozisyon Oluşturma
+# 2. Gölge Pozisyon Oluşturma
 # --------------------------------------------------------------------
 
 
@@ -56,205 +53,199 @@ def create_shadow_position(
     user_id: str,
     decision_id: str,
     asset_symbol: str,
-    shadow_type: str,  # HELD_INSTEAD | BOUGHT_INSTEAD
+    shadow_type: str,
+    quantity: float,
+    entry_price: float,
     entry_date: date | None = None,
-    entry_price: float | None = None,
-    quantity: float | None = None,
     exit_date: date | None = None,
     asset_type: str | None = None,
-) -> dict[str, Any]:
-    """Bir karar için gölge pozisyon oluşturur (PB shadow_portfolios)."""
-    # Sahiplik: karar yoksa ya da bu kullanıcıya ait değilse reddedilir (review minörü #1);
-    # aksi halde PB relation'ı sessiz düşürüp yetkisiz bağ kurabiliyordu.
-    dec = get_decision(decision_id)
-    if dec is None or dec.get("user") != user_id:
-        raise ValueError("decision geçersiz veya bu kullanıcıya ait değil")
+) -> dict[str, Any] | None:
+    """Bir karar için gölge pozisyon oluşturur (sahiplik kontrolü ile)."""
+    client = get_client()
+    try:
+        # Karar sahiplik kontrolü
+        try:
+            decision = client.collection("decisions").get_one(decision_id)
+        except ClientResponseError as e:
+            if e.status == 404:
+                raise PermissionError("Decision does not belong to user") from e
+            raise
 
-    if entry_date is None:
-        entry_date = utc_today()
-    if asset_type is None:
-        asset_type = guess_asset_type(asset_symbol)
-    if entry_price is None:
-        entry_price = _default_price_fn(asset_symbol, asset_type) or 0.0
-    if quantity is None:
-        quantity = 0.0
+        if getattr(decision, "user", None) != user_id:
+            raise PermissionError("Decision does not belong to user")
 
-    if entry_price < 0 or quantity < 0:
-        raise ValueError("entry_price ve quantity >= 0 olmalıdır")
+        if asset_type is None:
+            asset_type = guess_asset_type(asset_symbol)
 
-    data = {
-        "decision": decision_id,
-        "asset_symbol": asset_symbol.upper(),
-        "shadow_type": shadow_type,
-        "entry_date": f"{entry_date.isoformat()} 00:00:00.000Z",
-        "entry_price": float(entry_price),
-        "quantity": float(quantity),
-        "asset_type": asset_type,
-    }
-    if exit_date:
-        data["exit_date"] = f"{exit_date.isoformat()} 00:00:00.000Z"
+        # Default entry_date to today if not provided
+        if entry_date is None:
+            entry_date = utc_today()
 
-    rec = admin_create("shadow_portfolios", data, user_id)
-    return {
-        "id": rec.id,
-        "user": getattr(rec, "user", user_id),
-        "decision_id": decision_id,
-        "asset_symbol": rec.asset_symbol,
-        "shadow_type": rec.shadow_type,
-        "entry_date": str(rec.entry_date)[:10],
-        "entry_price": float(rec.entry_price),
-        "quantity": float(rec.quantity),
-        "asset_type": getattr(rec, "asset_type", asset_type),
-    }
+        body = {
+            "user": user_id,
+            "decision": decision_id,
+            "asset_symbol": asset_symbol.upper(),
+            "shadow_type": shadow_type.upper(),
+            "quantity": quantity,
+            "entry_price": entry_price,
+            "asset_type": asset_type,
+            "entry_date": entry_date.isoformat(),
+        }
+        if exit_date is not None:
+            body["exit_date"] = exit_date.isoformat()
+
+        record = client.collection("shadow_portfolios").create(body)
+        return {
+            "id": record.id,
+            "user": getattr(record, "user", user_id),
+            "decision": getattr(record, "decision", decision_id),
+            "asset_symbol": getattr(record, "asset_symbol", asset_symbol.upper()),
+            "shadow_type": getattr(record, "shadow_type", shadow_type.upper()),
+            "quantity": getattr(record, "quantity", quantity),
+            "entry_price": getattr(record, "entry_price", entry_price),
+            "asset_type": getattr(record, "asset_type", asset_type),
+            "created": getattr(record, "created", None),
+        }
+    except PermissionError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"Gölge pozisyon oluşturulamadı: {exc}") from exc
 
 
 # --------------------------------------------------------------------
-# 2. Gölge Pozisyon Listeleme
+# 3. Gölge Pozisyon Listeleme
 # --------------------------------------------------------------------
 
 
 def get_shadow_positions(
     user_id: str | None = None,
     decision_id: str | None = None,
-    asset_symbol: str | None = None,
-) -> list[ShadowPosition]:
-    """Filtrelere göre gölge pozisyonları PocketBase'den listeler."""
+) -> list[dict[str, Any]]:
+    """Gölge pozisyonları listeler (filtreli)."""
     client = get_client()
-    sp_coll = client.collection("shadow_portfolios")
+    from services.pb import pb_eq, pb_filter
 
-    conditions = []
-    if user_id:
+    conditions: list[str] = []
+    if user_id is not None:
         conditions.append(pb_eq("user", user_id))
-    if decision_id:
+    if decision_id is not None:
         conditions.append(pb_eq("decision", decision_id))
-    if asset_symbol:
-        conditions.append(pb_eq("asset_symbol", asset_symbol.upper()))
 
-    query_params: dict[str, Any] = {}
-    if conditions:
-        query_params["filter"] = pb_filter(conditions)
+    filter_str = pb_filter(conditions) if conditions else ""
+    query_params: dict[str, Any] = {"sort": "-created"}
+    if filter_str:
+        query_params["filter"] = filter_str
 
-    try:
-        records = sp_coll.get_full_list(query_params=query_params)
-    except Exception as exc:
-        logger.error("Gölge pozisyonlar listelenemedi: %s", exc)
-        return []
-
-    result: list[ShadowPosition] = []
-    for rec in records:
-        sym = rec.asset_symbol
-        atype = getattr(rec, "asset_type", None) or guess_asset_type(sym)
-        current_price = _default_price_fn(sym, atype)
-        qty = float(rec.quantity or 0.0)
-        current_value = qty * (current_price or 0.0)
-
-        result.append(
-            {
-                "id": rec.id,
-                "user": getattr(rec, "user", ""),
-                "decision_id": rec.decision,
-                "asset_symbol": sym,
-                "shadow_type": rec.shadow_type,
-                "entry_date": str(rec.entry_date)[:10],
-                "entry_price": float(rec.entry_price or 0.0),
-                "quantity": qty,
-                "current_price": current_price,
-                "current_value": current_value,
-                "exit_date": getattr(rec, "exit_date", None),
-                "asset_type": atype,
-            }
-        )
-    return result
+    records = client.collection("shadow_portfolios").get_full_list(query_params=query_params)
+    return [
+        {
+            "id": r.id,
+            "user": getattr(r, "user", None),
+            "decision": getattr(r, "decision", None),
+            "asset_symbol": getattr(r, "asset_symbol", ""),
+            "shadow_type": getattr(r, "shadow_type", ""),
+            "quantity": getattr(r, "quantity", 0.0),
+            "entry_price": getattr(r, "entry_price", 0.0),
+            "asset_type": getattr(r, "asset_type", "crypto"),
+            "created": getattr(r, "created", None),
+        }
+        for r in records
+    ]
 
 
 # --------------------------------------------------------------------
-# 3. Kıyaslama ve Fırsat Maliyeti
+# 4. Karşılaştırma Motoru: Gerçek vs Gölge
 # --------------------------------------------------------------------
 
 
 def compare_real_vs_shadow(
     as_of: date,
     real_holdings: list[dict[str, Any]],
-    shadow_positions: list[ShadowPosition] | None = None,
+    shadow_positions: list[dict[str, Any]] | None = None,
     price_fn: Callable[[str], float | None] | None = None,
-) -> ComparisonResult:
+) -> dict[str, Any]:
     """Gerçek portföy ile gölge pozisyonları kıyaslar ve fırsat maliyetini hesaplar."""
     if price_fn is None:
-        price_fn = lambda sym: _default_price_fn(sym)
+        price_fn = lambda sym: _get_price(sym, "crypto", as_of, None)
 
     if shadow_positions is None:
         shadow_positions = get_shadow_positions()
 
-    # Gerçek portföy değeri
-    real_value = 0.0
-    real_holdings_out = []
-    for h in real_holdings:
-        sym = h["asset_symbol"]
-        qty = float(h.get("quantity", 0.0))
-        p = price_fn(sym) or 0.0
-        val = qty * p
-        real_value += val
-        real_holdings_out.append(
-            {
-                "asset_symbol": sym,
-                "quantity": qty,
-                "price": p,
-                "value": val,
-            }
-        )
-
-    # Gölge portföy değeri
-    shadow_value = 0.0
-    shadow_holdings_out = []
+    # Convert shadow_positions to shadow_holdings format
+    shadow_holdings: list[dict[str, Any]] = []
     for sp in shadow_positions:
-        sym = sp["asset_symbol"]
-        qty = float(sp.get("quantity", 0.0))
-        p = price_fn(sym) or 0.0
-        val = qty * p
-        shadow_value += val
-        shadow_holdings_out.append(
-            {
-                "asset_symbol": sym,
-                "quantity": qty,
-                "entry_price": sp.get("entry_price", 0.0),
-                "current_price": p,
-                "current_value": val,
-                "shadow_type": sp.get("shadow_type", ""),
-            }
-        )
+        stype = sp.get("shadow_type", "")
+        qty = sp.get("quantity", 0.0)
+        sym = sp.get("asset_symbol", "")
 
-    # Fırsat maliyeti = Gölge Değer - Gerçek Değer
-    # (Gölge daha değerliyse fırsat maliyeti pozitiftir: kaçırılan kazanç)
-    opportunity_cost = shadow_value - real_value
-    opportunity_cost_pct = (opportunity_cost / real_value) if real_value != 0 else 0.0
+        if stype == "HELD_INSTEAD":
+            # Kararda satıldı, ama "tuttu sayılır": varlığı mevcut fiyatla değerle
+            # entry_price sadece karar anındaki fiyat bilgisidir, değerlemede kullanılmaz
+            shadow_holdings.append(
+                {
+                    "asset_symbol": sym,
+                    "quantity": qty,
+                    "type": sp.get("asset_type", "crypto"),
+                }
+            )
+        else:
+            shadow_holdings.append(
+                {
+                    "asset_symbol": sym,
+                    "quantity": qty,
+                    "type": sp.get("asset_type", "crypto"),
+                }
+            )
+
+    def portfolio_value(holdings: list[dict[str, Any]]) -> float:
+        total = 0.0
+        for h in holdings:
+            sym = h.get("asset_symbol", "")
+            qty = h.get("quantity", 0.0)
+            atype = h.get("type", "crypto")
+            if sym and qty:
+                p = _get_price(sym, atype, as_of, price_fn)
+                if p is not None:
+                    total += qty * p
+        return total
+
+    real_val = portfolio_value(real_holdings)
+    shadow_val = portfolio_value(shadow_holdings)
+    opp_cost = shadow_val - real_val
+    opp_cost_pct = (opp_cost / real_val) if real_val != 0 else 0.0
 
     return {
         "as_of": as_of.isoformat(),
-        "real_portfolio_value": round(real_value, 2),
-        "shadow_portfolio_value": round(shadow_value, 2),
-        "opportunity_cost": round(opportunity_cost, 2),
-        "opportunity_cost_pct": round(opportunity_cost_pct, 6),
-        "real_holdings": real_holdings_out,
-        "shadow_holdings": shadow_holdings_out,
+        "real_portfolio_value": round(real_val, 2),
+        "shadow_portfolio_value": round(shadow_val, 2),
+        "opportunity_cost": round(opp_cost, 2),
+        "opportunity_cost_pct": round(opp_cost_pct, 6),
+        "real_holdings": real_holdings,
+        "shadow_holdings": shadow_holdings,
     }
 
 
 # --------------------------------------------------------------------
-# 4. What-If Senaryo
+# 5. What-If Senaryosu (Counterfactual)
 # --------------------------------------------------------------------
 
 
 def what_if_scenario(
+    user_id: str,
     decision_id: str,
     as_of: date | None = None,
     price_fn: Callable[[str], float | None] | None = None,
 ) -> dict[str, Any]:
-    """Bir karar için 'Ne olurdu?' senaryosu."""
+    """Bir karar için 'Ne olurdu?' senaryosu (sahiplik kontrolü)."""
     if as_of is None:
         as_of = utc_today()
 
     dec = get_decision(decision_id)
     if dec is None:
+        return {"error": "decision not found"}
+
+    # Sahiplik kontrolü
+    if dec.get("user") != user_id:
         return {"error": "decision not found"}
 
     shadow_positions = get_shadow_positions(decision_id=decision_id)
