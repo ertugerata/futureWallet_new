@@ -1,6 +1,6 @@
-# FutureWallet – TODO & Sprint Takip Listesi (v7 – 2026-11-24 doğrulanmış durum)
+# FutureWallet – TODO & Sprint Takip Listesi (v8 – 2026-12-12 doğrulanmış durum)
 
-> **Kaynak & Dayanak:** Durum tespiti Graphify bilgi grafiği (`graphify-out/`) ve gerçek PocketBase (v0.40.6) test koşusu ile yapıldı. Kapanan v3 denetiminin ham prompt dosyaları (`FUTUREWALLET_DUZELTME_PROMPTLARI.md`, `SPRINT_PLANI_KALANLAR.md`, `GUNCEL_IS_PLANI.md`) 2026-11-17'de arşivden kaldırıldı — geçmişleri git log'da. v4 sertleştirme çalışması (`feat/v4-critical-hardening` dalı) 2026-11-21'de tamamlandı. **v5 doğrulaması sırasında 9 yeni hata bulundu** (Prompt 1-9). **v5 tamamlandı: 159/159 test + 10/10 hardening yeşil.**
+> **Kaynak & Dayanak:** Durum tespiti Graphify bilgi grafiği (`graphify-out/`) ve gerçek PocketBase (v0.40.6) test koşusu ile yapıldı. Kapanan v3 denetiminin ham prompt dosyaları (`FUTUREWALLET_DUZELTME_PROMPTLARI.md`, `SPRINT_PLANI_KALANLAR.md`, `GUNCEL_IS_PLANI.md`) 2026-11-17'de arşivden kaldırıldı — geçmişleri git log'da. v4 sertleştirme çalışması (`feat/v4-critical-hardening` dalı) 2026-11-21'de tamamlandı. **v5 doğrulaması sırasında 9 yeni hata bulundu** (Prompt 1-9). **v5 tamamlandı: 159/159 test + 10/10 hardening yeşil.** **v7 kritik sertleştirme (P1-P7) tamamlandı: 159/159 test + 10/10 hardening yeşil.**
 > **Temel İlke (Prompt 0):** Yalnızca gerçek PocketBase entegrasyon testinden geçen maddeler `[x]` yapılabilir.
 > **Doğrulama kanıtı:** `pytest tests` → **159/159 geçti** (tek oturum, gerçek PB sunucusu ile; v4 hardening testleri dahil); `ruff check .` ve `ruff format --check .` **sıfır hata**; `mypy api services config.py web_app` (gevşek mod) hatasız; `python -c "import api.app"` başarılı. Sertleştirme regresyon testleri (`tests/test_hardening.py`) 10/10 yeşil.
 
@@ -46,7 +46,7 @@
 - [x] PB Settings: `rateLimits.enabled = true` (varsayılan auth limitleriyle).
 - [x] FastAPI yazma yolu: `services/pb.py` → `admin_create/admin_update/admin_delete` (admin client, `user` zorla, sahiplik 404).
 - [x] Servisler güncellendi: `ledger_service`, `decision_service`, `counterfactual_service` → admin writer'lar kullanır.
-    `PUT /api/decisions/{id}`: `status`/`ai_retrospective`/`outcome_*`/`target_hit` alanları **reddediliyor** (sadece `rationale`, `sentiment`, `target_price`, `target_date` güncellenir). Sistem alanları sadece ilgili endpoint'ler (`close`, `target-check`, `retrospective`, scheduler) yazar — **`/evaluate` endpoint'i EKSİK** (service fonksiyonu var, router'a eklenmemiş).
+    `PUT /api/decisions/{id}`: `status`/`ai_retrospective`/`outcome_*`/`target_hit` alanları **reddediliyor** (sadece `rationale`, `sentiment`, `target_price`, `target_date` güncellenir). Sistem alanları sadece ilgili endpoint'ler (`close`, `target-check`, `retrospective`, scheduler) yazar — **`/evaluate` endpoint'i EKLENDİ** (v7 P2).
 - [x] İlişki sahiplik doğrulama: `create_decision` → `transaction` sahiplik kontrolü; `create_shadow_position` → `decision` sahiplik kontrolü (zaten vardı, korundu).
 
 ### P4 – AI: Modeller / Hız Sınırı / Hata Sızıntısı (YÜKSEK)
@@ -94,7 +94,7 @@
 [x] 10. market_crash %50 kalıcı şok testi geçiyor.
 [x] 11. EXPIRED job + refresh_macro job + auto_retrospective job PB üzerinde uçtan uca testli (ilk çalışma <30sn).
 [x] 12. Web UI login → dashboard akışı CSP/konsol hatası olmadan tarayıcıda doğrulandı.
-[x] 13. P1–P14 + v4/v5 hardening testleri geçiyor (159/159 test, 10/10 hardening dahil).
+[x] 13. P1–P14 + v4/v5/v7 hardening testleri geçiyor (159/159 test, 10/10 hardening dahil).
 [x] 14. Docker compose build → user!=root, .dockerignore pb_data/pb_bin/tests/docs, CSP hardened, /health real PB check, security hardening (read_only, cap_drop, no-new-privileges).
 [x] 15. VaR/CVaR yön hatası düzeltilmiş (v5 P1).
 [x] 16. value-series lookahead/çift sayım düzeltilmiş (v5 P2).
@@ -104,6 +104,7 @@
 [x] 20. Hata semantiği düzeltildi, PB/compose sertleştirildi (v5 P7).
 [x] 21. MVP/TODO senkronize (v5 P8).
 [x] 22. Regresyon test dosyası + son doğrulama (v5 P9).
+[x] 23. v7 P1-P7 kritik sertleştirme tamamlandı (159/159 test).
 ```
 
 ---
@@ -150,6 +151,20 @@
 
 ---
 
+## 🔴 v7 KRİTİK SERTEŞTİRME (P1-P7) – **TÜMÜ TAMAMLANDI**
+
+| # | İş | Öncelik | Bağımlılık | Durum |
+|---|---|---|---|---|
+| 1 | Giriş akışı & admin client (JSON body, anon client, secure cookies, rate limit, self-heal) | 🔴 KRİTİK | - | [x] Tamamlandı |
+| 2 | Router↔Service kontratları, `/evaluate`, target-check GET, frontend uyumu | 🔴 KRİTİK | P1 | [x] Tamamlandı |
+| 3 | Event loop bloklama (async→sync, health <0.8s) | 🔴 YÜKSEK | - | [x] Tamamlandı |
+| 4 | Hata semantiği & sızıntı (typed exceptions, centralized handlers, 27 bare catch) | 🔴 YÜKSEK | - | [x] Tamamlandı |
+| 5 | CSRF koruması (exact Origin match, X-Requested-With, Bearer exempt) | 🔴 YÜKSEK | P1 | [x] Tamamlandı |
+| 6 | İstek gövdesi sınırı chunked (ASGI middleware, receive wrapper, 64KB) | 🔴 YÜKSEK | - | [x] Tamamlandı |
+| 7 | Test/CI/Doc tutarlılığı (dynamic test count, 159, ruff/mypy temiz) | 🟡 ORTA | P1-P6 | [x] Tamamlandı |
+
+---
+
 ## 📌 ÖZET: KALAN İŞLER (YAPILACAKLAR)
 
 | # | İş | Öncelik | Bağımlılık | Tahmin | Durum |
@@ -163,8 +178,9 @@
 | 7 | Hata semantiği (exception handler) + PB/compose | 🟡 Orta | Tüm endpoint'ler | 1.5 gün | [x] |
 | 8 | MVP/TODO Senkron | 🟡 Orta | Kod bittikten sonra | 0.5 gün | [x] |
 | 9 | Regresyon test dosyası + Son doğrulama | 🟢 Düşük | En son | 0.5 gün | [x] |
+| 10 | v7 P1-P7 kritik sertleştirme | 🔴 KRİTİK | - | 2 gün | [x] |
 
-**Toplam Tahmini Süre:** ~8 gün (paralel çalışılabilir kısımlar hariç) — **TÜMÜ TAMAMLANDI**
+**Toplam Tahmini Süre:** ~10 gün (paralel çalışılabilir kısımlar hariç) — **TÜMÜ TAMAMLANDI**
 
 ---
 
@@ -176,5 +192,5 @@
 4. **TODO.md'de bir madde sadece ilgili testle kanıtlandığında [x]** olur; "ruff temiz", "docker build [x]" komut çıktısıyla yazılır
 5. **CI/CD:** `ruff==<sürüm>` sabitlensin; pre-commit **Graphify opsiyonel** (yoksa uyarıp geç) — `scripts/git-hooks/pre-commit` güncellenecek.
 
-6. **Eksik endpoint:** `POST /api/decisions/{id}/evaluate` eklenecek (sahiplik kontrollü; vade sonu fiyatıyla PnL hesaplar, karar kapanır). `services/decision_service.py:evaluate_decision` zaten var.
+6. **Eksik endpoint:** `POST /api/decisions/{id}/evaluate` **EKLENDİ** (v7 P2).
 7. **Test sayısı düzeltildi:** TODO "114/114 + 10 hardening" → gerçek **159/159** (10 hardening dahil).

@@ -1,5 +1,5 @@
 # 🚀 FutureWallet
-![Tests](https://img.shields.io/badge/Tests-130%20passed%20%2B%2010%20hardening-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-159%20passed%20%2B%2010%20hardening-brightgreen)
 ![Python](https://img.shields.io/badge/Python-3.11+-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
@@ -191,7 +191,7 @@ ruff format --check .
 mypy api services config.py web_app
 
 # Testleri çalıştırma (PocketBase binary'si tests/conftest.py tarafından
-# otomatik indirilir ve pb_bin/ içinde önbelleklenir) — mevcut durum: 130 passed + 10 hardening
+# otomatik indirilir ve pb_bin/ içinde önbelleklenir) — mevcut durum: 159 passed + 10 hardening
 pytest -q
 
 # Hardening regresyon testleri
@@ -205,11 +205,27 @@ CI (`.github/workflows/ci.yml`) bu adımların tamamını + ayrı `python -c "im
 
 ### Mevcut Test Durumu
 ```
-pytest -q              → 130 passed, 20 warnings
+pytest -q              → 159 passed, 19 warnings
 ruff check .           → 0 hata
-ruff format --check .  → 31 files already formatted
+ruff format --check .  → 43 files already formatted
 mypy api services...   → Success: no issues found
 ```
+
+---
+
+## 🔴 v7 Kritik Sertleştirme Özeti (P1-P7 Tamamlandı)
+
+| Phase | Konu | Durum |
+|-------|------|-------|
+| **P1** | Giriş akışı & admin client kirlenmesi (JSON body, anon client, secure cookies, rate limit, self-heal) | ✅ |
+| **P2** | Router↔Service kontratları, eksik `/evaluate`, target-check GET, frontend uyumu | ✅ |
+| **P3** | Event loop bloklama (async→sync handlers, health check <0.8s) | ✅ |
+| **P4** | Hata semantiği & sızıntı önleme (typed exceptions, centralized handlers, 27 bare catch düzeltildi) | ✅ |
+| **P5** | CSRF koruması (exact Origin match, X-Requested-With, Bearer exempt, all write routers) | ✅ |
+| **P6** | İstek gövdesi sınırı chunked (ASGI middleware, receive() wrapper, 64KB limit) | ✅ |
+| **P7** | Test/CI/Doc tutarlılığı (dynamic test count, TODO.md 159, ruff/mypy temiz) | ✅ |
+
+**Toplam:** 159 test + 10 hardening — hepsi yeşil.
 
 ---
 
@@ -232,9 +248,9 @@ geçmiş verilere ve varsayımsal matematiksel modellere dayanır. Gelecekteki g
 ## 📚 Dokümantasyon ve Referanslar
 
 - **MVP.md** — Ürün vizyonu, mimari, veri modeli, sprint planı, bilinen sınırlar (Faz 2)
-- **TODO.md** — Sprint takip listesi, hızlı kontrol listesi, v4/v5 hardening özeti
+- **TODO.md** — Sprint takip listesi, hızlı kontrol listesi, v4/v5/v7 hardening özeti
 - **docs/agents/** — Agent kuralları (issue-tracker, domain, triage-labels)
-- **docs/archive/** — Eski prompt dosyaları (v4/v5) ve iş planları (referans)
+- **docs/archive/** — Eski prompt dosyaları (v4/v5/v7) ve iş planları (referans)
 - **docs/plans/** — Sprint planlama notları
 
 ---
@@ -253,4 +269,4 @@ geçmiş verilere ve varsayımsal matematiksel modellere dayanır. Gelecekteki g
 | P5-8 | MVP.md / TODO.md v7 senkronize | ✅ |
 | P5-9 | Regresyon test dosyası (`tests/test_v5_regressions.py`) | ✅ |
 
-**Toplam:** 130 test (114 orijinal + 16 regresyon) + 10 hardening — hepsi yeşil.
+**Toplam:** 159 test + 10 hardening — hepsi yeşil.
