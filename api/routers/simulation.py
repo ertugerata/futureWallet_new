@@ -68,32 +68,29 @@ async def monte_carlo(
             "Gün/simülasyon sayısını azaltın veya horizon'u tek days ile verin.",
         )
 
-    try:
-        if days is None:
-            horizons = {
-                str(h): monte_carlo_simulation(
-                    user_id=current_user.id,
-                    asset_list=asset_list,
-                    days=h,
-                    n_simulations=simulations,
-                    percentiles=pct_list,
-                    seed=seed,
-                    base_currency=base_currency,
-                )
-                for h in (63, 126, 252)
-            }
-            return {"horizons": horizons}
-        return monte_carlo_simulation(
-            user_id=current_user.id,
-            asset_list=asset_list,
-            days=days,
-            n_simulations=simulations,
-            percentiles=pct_list,
-            seed=seed,
-            base_currency=base_currency,
-        )
-    except Exception as e:
-        raise HTTPException(500, detail=f"Monte Carlo hatası: {e}") from e
+    if days is None:
+        horizons = {
+            str(h): monte_carlo_simulation(
+                user_id=current_user.id,
+                asset_list=asset_list,
+                days=h,
+                n_simulations=simulations,
+                percentiles=pct_list,
+                seed=seed,
+                base_currency=base_currency,
+            )
+            for h in (63, 126, 252)
+        }
+        return {"horizons": horizons}
+    return monte_carlo_simulation(
+        user_id=current_user.id,
+        asset_list=asset_list,
+        days=days,
+        n_simulations=simulations,
+        percentiles=pct_list,
+        seed=seed,
+        base_currency=base_currency,
+    )
 
 
 @router.post("/stress-test", dependencies=[Depends(csrf_protect)])
@@ -110,17 +107,14 @@ async def stress_test(
             422,
             f"Simülasyon hücre bütçesi aşıldı ({body.n_simulations}×{body.days}); en fazla 20M hücre.",
         )
-    try:
-        result = srv_stress_test(
-            portfolio_value=body.portfolio_value,
-            shocks=body.shocks,
-            days=body.days,
-            n_simulations=body.n_simulations,
-            base_currency=body.base_currency,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(500, detail=f"Stres testi hatası: {e}") from e
+    result = srv_stress_test(
+        portfolio_value=body.portfolio_value,
+        shocks=body.shocks,
+        days=body.days,
+        n_simulations=body.n_simulations,
+        base_currency=body.base_currency,
+    )
+    return result
 
 
 @router.post("/narrative", dependencies=[Depends(csrf_protect)])
@@ -132,27 +126,12 @@ async def narrative(
 ):
     """Monte Carlo / stres test sonucu için Türkçe risk anlatısı."""
     from api.app import srv_generate_risk_narrative
-    from services.ai_service import AIGenerationError, AIUnavailableError
 
-    try:
-        narrative_text = srv_generate_risk_narrative(
-            simulation_result=body.simulation_result,
-            context=body.portfolio_context,
-        )
-        return {"narrative": narrative_text}
-    except AIUnavailableError as e:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=e.public_message,
-        ) from e
-    except AIGenerationError:
-        # Güvenlik: sağlayıcı detaylarını asla istemciye sızdırma
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="AI sağlayıcısı geçici olarak yanıt vermedi",
-        )
-    except Exception as e:
-        raise HTTPException(500, detail=f"Risk anlatısı hatası: {e}") from e
+    narrative_text = srv_generate_risk_narrative(
+        simulation_result=body.simulation_result,
+        context=body.portfolio_context,
+    )
+    return {"narrative": narrative_text}
 
 
 # Counterfactual endpoints
@@ -170,31 +149,18 @@ async def create_shadow_position(
     """Gölge pozisyon oluşturur."""
     from services.counterfactual_service import create_shadow_position as svc_create_shadow_position
 
-    try:
-        print(
-            f"DEBUG ENDPOINT: user={current_user.id}, decision={body.decision_id}, symbol={body.asset_symbol}, type={body.shadow_type}, entry_price={body.entry_price}, quantity={body.quantity}, entry_date={body.entry_date}, exit_date={body.exit_date}"
-        )
-        result = svc_create_shadow_position(
-            user_id=current_user.id,
-            decision_id=body.decision_id,
-            asset_symbol=body.asset_symbol.upper(),
-            shadow_type=body.shadow_type,
-            entry_date=body.entry_date,
-            entry_price=body.entry_price,
-            quantity=body.quantity,
-            exit_date=body.exit_date,
-            asset_type=body.asset_type,
-        )
-        print(f"DEBUG ENDPOINT: result={result}")
-        return result
-    except ValueError as e:
-        print(f"DEBUG ENDPOINT: ValueError={e}")
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except PermissionError:
-        raise HTTPException(status_code=404, detail="Kaynak bulunamadı")
-    except Exception as e:
-        print(f"DEBUG ENDPOINT: Exception={e}")
-        raise HTTPException(500, detail=f"Gölge pozisyon oluşturma hatası: {e}") from e
+    result = svc_create_shadow_position(
+        user_id=current_user.id,
+        decision_id=body.decision_id,
+        asset_symbol=body.asset_symbol.upper(),
+        shadow_type=body.shadow_type,
+        entry_date=body.entry_date,
+        entry_price=body.entry_price,
+        quantity=body.quantity,
+        exit_date=body.exit_date,
+        asset_type=body.asset_type,
+    )
+    return result
 
 
 @counterfactual_router.get("/shadow-positions")
@@ -206,11 +172,8 @@ async def list_shadow_positions(
     """Gölge pozisyonları listeler."""
     from services.counterfactual_service import get_shadow_positions
 
-    try:
-        result = get_shadow_positions(user_id=current_user.id, decision_id=decision_id)
-        return result
-    except Exception as e:
-        raise HTTPException(500, detail=f"Gölge pozisyon listesi hatası: {e}") from e
+    result = get_shadow_positions(user_id=current_user.id, decision_id=decision_id)
+    return result
 
 
 @counterfactual_router.get("")
@@ -222,14 +185,11 @@ async def counterfactual_compare(
     """Karar için 'Ne olurdu?' senaryosu."""
     from services.counterfactual_service import what_if_scenario
 
-    try:
-        result = what_if_scenario(
-            user_id=current_user.id,
-            decision_id=decision_id,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(500, detail=f"Counterfactual kıyaslama hatası: {e}") from e
+    result = what_if_scenario(
+        user_id=current_user.id,
+        decision_id=decision_id,
+    )
+    return result
 
 
 @counterfactual_router.delete("/shadow-positions/{shadow_id}", dependencies=[Depends(csrf_protect)])
@@ -241,13 +201,8 @@ async def delete_shadow_position(
     """Gölge pozisyon siler."""
     from services.counterfactual_service import delete_shadow_position as svc_delete_shadow_position
 
-    try:
-        result = svc_delete_shadow_position(
-            user_id=current_user.id,
-            shadow_id=shadow_id,
-        )
-        return result
-    except PermissionError as e:
-        raise HTTPException(status_code=404, detail="Gölge pozisyon bulunamadı") from e
-    except Exception as e:
-        raise HTTPException(500, detail=f"Gölge pozisyon silme hatası: {e}") from e
+    result = svc_delete_shadow_position(
+        user_id=current_user.id,
+        shadow_id=shadow_id,
+    )
+    return result

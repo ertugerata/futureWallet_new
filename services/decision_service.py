@@ -28,6 +28,7 @@ from services.enums import (
     SENTIMENT_ALLOWED,
     STATUS_ALLOWED,
 )
+from services.errors import ForbiddenError, NotFoundError, ValidationFailed
 from services.multi_asset_manager import AssetManager
 from services.pb import (
     admin_create,
@@ -76,28 +77,32 @@ def _validate_decision_inputs(
 ) -> tuple[str, str | None]:
     """Validate decision inputs and return normalized action, sentiment."""
     if decision_date is not None and decision_date > utc_today():
-        raise ValueError("decision_date gelecekte olamaz")
+        raise ValidationFailed("decision_date gelecekte olamaz")
 
     action_upper = action.upper()
     if action_upper not in ACTION_ALLOWED:
-        raise ValueError(f"action: {action!r} — allowed: {ACTION_ALLOWED}")
+        raise ValidationFailed(f"action: {action!r} — allowed: {ACTION_ALLOWED}")
 
     sentiment_upper: str | None = None
     if sentiment is not None:
         sentiment_upper = sentiment.upper()
         if sentiment_upper not in SENTIMENT_ALLOWED:
-            raise ValueError(f"sentiment: {sentiment!r} — allowed: {SENTIMENT_ALLOWED}")
+            raise ValidationFailed(f"sentiment: {sentiment!r} — allowed: {SENTIMENT_ALLOWED}")
 
     if transaction_id:
         client = get_client()
         try:
             tx = client.collection("transactions").get_one(transaction_id)
             if getattr(tx, "user", None) != user_id:
-                raise PermissionError("Transaction does not belong to user")
-        except PermissionError:
+                raise ForbiddenError("Transaction does not belong to user")
+        except ForbiddenError:
             raise
-        except Exception:
-            raise ValueError("Transaction not found")
+        except Exception as e:
+            from pocketbase.errors import ClientResponseError
+
+            if isinstance(e, ClientResponseError) and e.status == 404:
+                raise ValidationFailed("Transaction not found")
+            raise ValidationFailed("Transaction not found")
 
     return action_upper, sentiment_upper
 
@@ -198,14 +203,19 @@ def create_decision(
 # ---------------------------------------------------------------------------
 
 
-def get_decision(decision_id: str) -> dict | None:
-    """ID ile tek karar. Yoksa None."""
+def get_decision(decision_id: str) -> dict:
+    """ID ile tek karar. Bulunamazsa NotFoundError."""
     client = get_client()
     try:
         record = client.collection("decisions").get_one(decision_id)
         return decision_to_dict(record)
-    except Exception:
-        return None
+    except Exception as e:
+        # PocketBase get_one raises ClientResponseError with status 404 for not found
+        from pocketbase.errors import ClientResponseError
+
+        if isinstance(e, ClientResponseError) and e.status == 404:
+            raise NotFoundError(f"Karar bulunamadı: {decision_id}") from e
+        raise NotFoundError(f"Karar bulunamadı: {decision_id}") from e
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +284,7 @@ def update_decision(
     sentiment: str | None = None,
     target_price: float | None = None,
     target_date: date | None = None,
-) -> dict | None:
+) -> dict:
     """Karar alanlarını günceller (sadece kullanıcı alanları: rationale, sentiment, target_price, target_date)."""
     body: dict[str, Any] = {}
     if rationale is not None:
@@ -293,9 +303,16 @@ def update_decision(
         updated = admin_update("decisions", decision_id, body, user_id)
         return decision_to_dict(updated)
     except PermissionError:
+        raise ForbiddenError("Bu kararı güncelleme yetkiniz yok")
+    except Exception as e:
+        from pocketbase.errors import ClientResponseError
+
+        if isinstance(e, ClientResponseError):
+            if e.status == 404:
+                raise NotFoundError(f"Karar bulunamadı: {decision_id}") from e
+            if e.status == 403:
+                raise ForbiddenError("Bu kararı güncelleme yetkiniz yok") from e
         raise
-    except Exception:
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -307,25 +324,77 @@ def close_decision(
     user_id: str,
     decision_id: str,
     outcome_price: float | None = None,
-) -> dict | None:
-    """Kararı REVIEWED durumuna taşır (sistem yazması). outcome_price verilirse karara yazılır."""
+    as_of: date | None = None,
+) -> dict:
+    """Kararı REVIEWED/EXPIRED durumuna taşır ve outcome_return_pct, target_hit hesaplar.
+
+    Args:
+        user_id: Karar sahibinin ID'si (sahiplik kontrolü için)
+        decision_id: Karar ID
+        outcome_price: İsteğe bağlı; verilmezse vade/güncel fiyat kullanılır
+        as_of: İsteğe bağlı; vade tarihi (EXPIRED kararlar için target_date kullanılır)
+
+    Returns:
+        Güncellenmiş karar dict
+
+    Raises:
+        NotFoundError: Karar bulunamazsa
+        ForbiddenError: Karar kullanıcıya ait değilse
+    """
+    # Get decision (raises NotFoundError if not found)
+    dec = get_decision(decision_id)
+
+    # Verify ownership
+    if dec.get("user") != user_id:
+        raise ForbiddenError("Bu kararı kapatma yetkiniz yok")
+
+    # Only EXPIRED or OPEN decisions can be closed; already REVIEWED decisions are idempotent
+    current_status = dec.get("status", "OPEN")
+    if current_status == "REVIEWED":
+        # Already closed, return current state
+        return dec
+
+    target_d = as_of or dec.get("target_date") or utc_today()
+    sym = dec.get("asset_symbol", "")
+    atype = _guess_asset_type(sym)
+
+    # Get outcome price (use provided or fetch market price)
+    if outcome_price is not None:
+        outcome_p: float | None = outcome_price
+    else:
+        outcome_p = _get_outcome_price(sym, atype, target_d)
+
+    # If we couldn't get outcome price and none was provided, skip outcome calculations
+    if outcome_p is None:
+        outcome_p = 0.0
+
+    entry_p = _get_entry_price(sym, atype, dec)
+
+    action = dec.get("action", "BUY").upper()
+    return_pct, target_hit = _calculate_return_and_target(
+        action, entry_p, outcome_p, dec.get("target_price")
+    )
+
+    update_fields: dict[str, Any] = {"status": "REVIEWED"}
+    if outcome_p is not None:
+        update_fields["outcome_price"] = outcome_p
+    if return_pct is not None:
+        update_fields["outcome_return_pct"] = return_pct
+    if target_hit is not None:
+        update_fields["target_hit"] = target_hit
+
     try:
-        update_data: dict[str, Any] = {"status": "REVIEWED"}
-        if outcome_price is not None:
-            update_data["outcome_price"] = outcome_price
-            # Get decision to calculate return_pct and target_hit
-            decision = get_decision(decision_id)
-            if decision:
-                decision.get("target_price")  # target_price is the target, not entry
-                # Actually, we need the original entry price from transaction
-                # For now, just store outcome_price; return_pct/target_hit calculated elsewhere
-                pass
-        updated = admin_update("decisions", decision_id, update_data, user_id)
+        updated = admin_update("decisions", decision_id, update_fields, user_id)
         return decision_to_dict(updated)
-    except PermissionError:
+    except Exception as e:
+        from pocketbase.errors import ClientResponseError
+
+        if isinstance(e, ClientResponseError):
+            if e.status == 404:
+                raise NotFoundError(f"Karar bulunamadı: {decision_id}") from e
+            if e.status == 403:
+                raise ForbiddenError("Bu kararı kapatma yetkiniz yok") from e
         raise
-    except Exception:
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -420,7 +489,7 @@ def delete_decision(user_id: str, decision_id: str) -> bool:
         # Sonra kararı sil
         admin_delete("decisions", decision_id, user_id)
         return True
-    except PermissionError:
+    except ForbiddenError:
         raise
     except Exception as exc:
         logger.error("Karar silinemedi (%s): %s", decision_id, exc)

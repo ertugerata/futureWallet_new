@@ -54,13 +54,26 @@ class UpstreamUnavailable(ServiceError):
 class AIUnavailableError(UpstreamUnavailable):
     """AI service unavailable (maps to HTTP 503)."""
 
-    pass
+    def __init__(self, public_message: str):
+        self.public_message = public_message
+        super().__init__(public_message)
 
 
 class AIGenerationError(ServiceError):
-    """AI generation failed (maps to HTTP 503)."""
+    """AI generation failed (maps to HTTP 502).
 
-    pass
+    Attributes:
+        public_message: Client-safe message.
+        detail: Internal detail for logging (no secrets, truncated).
+    """
+
+    def __init__(self, public_message: str, detail: str | None = None):
+        self.public_message = public_message
+        self.detail = detail or public_message
+        super().__init__(public_message)
+
+    def __str__(self) -> str:
+        return self.public_message
 
 
 class PocketBaseUnavailableError(UpstreamUnavailable):

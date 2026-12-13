@@ -32,16 +32,13 @@ async def get_snapshot(
 
     from services.ledger_service import get_portfolio_snapshot as srv_get_portfolio_snapshot
 
-    try:
-        as_of_date = date.fromisoformat(as_of) if as_of else None
-        result = srv_get_portfolio_snapshot(
-            user_id=current_user.id,
-            as_of=as_of_date,
-            base_currency=base_currency,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Snapshot hatası: {e}") from e
+    as_of_date = date.fromisoformat(as_of) if as_of else None
+    result = srv_get_portfolio_snapshot(
+        user_id=current_user.id,
+        as_of=as_of_date,
+        base_currency=base_currency,
+    )
+    return result
 
 
 @router.post("/time-travel", dependencies=[Depends(csrf_protect)])
@@ -53,16 +50,13 @@ async def time_travel(
     """T_start pozisyonlarını T_target fiyatlarıyla değerler."""
     from services.ledger_service import time_travel_portfolio
 
-    try:
-        result = time_travel_portfolio(
-            user_id=current_user.id,
-            t_start=body.t_start,
-            t_target=body.t_target,
-            base_currency=body.base_currency,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Time-travel hatası: {e}") from e
+    result = time_travel_portfolio(
+        user_id=current_user.id,
+        t_start=body.t_start,
+        t_target=body.t_target,
+        base_currency=body.base_currency,
+    )
+    return result
 
 
 @router.post("/real-valuation", dependencies=[Depends(csrf_protect)])
@@ -74,17 +68,14 @@ async def real_valuation(
     """Enflasyondan arındırılmış reel getiri hesaplar."""
     from services.benchmark_service import compute_real_return
 
-    try:
-        result = compute_real_return(
-            portfolio_value_start=body.portfolio_value_start,
-            portfolio_value_end=body.portfolio_value_end,
-            date_start=body.date_start,
-            date_end=body.date_end,
-            cpi_type=body.cpi_type,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Reel değerleme hatası: {e}") from e
+    result = compute_real_return(
+        portfolio_value_start=body.portfolio_value_start,
+        portfolio_value_end=body.portfolio_value_end,
+        date_start=body.date_start,
+        date_end=body.date_end,
+        cpi_type=body.cpi_type,
+    )
+    return result
 
 
 @router.post("/benchmark", dependencies=[Depends(csrf_protect)])
@@ -96,20 +87,17 @@ async def benchmark_compare(
     """Portföy performansını benchmark'larla kıyaslar."""
     from services.benchmark_service import compare_to_benchmark as srv_compare_to_benchmark
 
-    try:
-        result = srv_compare_to_benchmark(
-            portfolio_value_start=body.portfolio_value_start,
-            portfolio_value_end=body.portfolio_value_end,
-            date_start=body.date_start,
-            date_end=body.date_end,
-            benchmark_gold=body.benchmark_gold,
-            benchmark_sp500=body.benchmark_sp500,
-            benchmark_gold_try_gram=body.benchmark_gold_try_gram,
-            benchmark_housing_index=body.benchmark_housing_index,
-        )
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Benchmark kıyaslama hatası: {e}") from e
+    result = srv_compare_to_benchmark(
+        portfolio_value_start=body.portfolio_value_start,
+        portfolio_value_end=body.portfolio_value_end,
+        date_start=body.date_start,
+        date_end=body.date_end,
+        benchmark_gold=body.benchmark_gold,
+        benchmark_sp500=body.benchmark_sp500,
+        benchmark_gold_try_gram=body.benchmark_gold_try_gram,
+        benchmark_housing_index=body.benchmark_housing_index,
+    )
+    return result
 
 
 def _validate_and_parse_dates(start_date: str, end_date: str | None) -> tuple[date, date]:
@@ -215,30 +203,25 @@ async def value_series(
 
     from services.ledger_service import get_portfolio_snapshots
 
-    try:
-        start, end = _validate_and_parse_dates(start_date, end_date)
-        dates = _generate_dates(start, end, step)
-        detected_currency = _detect_currency(base_currency, current_user.id, end)
+    start, end = _validate_and_parse_dates(start_date, end_date)
+    dates = _generate_dates(start, end, step)
+    detected_currency = _detect_currency(base_currency, current_user.id, end)
 
-        snapshots = get_portfolio_snapshots(
-            user_id=current_user.id,
-            dates=dates,
-            base_currency=detected_currency,
-        )
-        return {
-            "start_date": start.isoformat(),
-            "end_date": end.isoformat(),
-            "step": step,
-            "currency": detected_currency,
-            "series": [
-                {"date": d.isoformat(), "total_value": s["total_value"]}
-                for d, s in sorted(snapshots.items())
-            ],
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Value series hatası: {e}") from e
+    snapshots = get_portfolio_snapshots(
+        user_id=current_user.id,
+        dates=dates,
+        base_currency=detected_currency,
+    )
+    return {
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "step": step,
+        "currency": detected_currency,
+        "series": [
+            {"date": d.isoformat(), "total_value": s["total_value"]}
+            for d, s in sorted(snapshots.items())
+        ],
+    }
 
 
 @router.get("/market-prices")
@@ -249,8 +232,5 @@ async def get_market_prices(
     """Güncel piyasa fiyatlarını getirir."""
     from services.benchmark_service import get_current_market_prices
 
-    try:
-        prices = get_current_market_prices()
-        return prices
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Piyasa fiyatları hatası: {e}") from e
+    prices = get_current_market_prices()
+    return prices

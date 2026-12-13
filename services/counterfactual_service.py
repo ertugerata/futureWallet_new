@@ -26,6 +26,7 @@ from pocketbase.errors import ClientResponseError
 
 from services.asset_types import guess_asset_type
 from services.decision_service import get_decision
+from services.errors import ForbiddenError
 from services.pb import get_client
 from services.price_service import get_price_on
 from services.utils import utc_today
@@ -68,11 +69,11 @@ def create_shadow_position(
             decision = client.collection("decisions").get_one(decision_id)
         except ClientResponseError as e:
             if e.status == 404:
-                raise PermissionError("Decision does not belong to user") from e
+                raise ForbiddenError("Decision does not belong to user") from e
             raise
 
         if getattr(decision, "user", None) != user_id:
-            raise PermissionError("Decision does not belong to user")
+            raise ForbiddenError("Decision does not belong to user")
 
         if asset_type is None:
             asset_type = guess_asset_type(asset_symbol)
@@ -106,7 +107,7 @@ def create_shadow_position(
             "asset_type": getattr(record, "asset_type", asset_type),
             "created": getattr(record, "created", None),
         }
-    except PermissionError:
+    except ForbiddenError:
         raise
     except Exception as exc:
         raise ValueError(f"Gölge pozisyon oluşturulamadı: {exc}") from exc
@@ -322,10 +323,14 @@ def delete_shadow_position(user_id: str, shadow_id: str) -> bool:
     try:
         record = client.collection("shadow_portfolios").get_one(shadow_id)
         if getattr(record, "user", None) != user_id:
-            raise PermissionError("Shadow position does not belong to user")
+            raise ForbiddenError("Shadow position does not belong to user")
         client.collection("shadow_portfolios").delete(shadow_id)
         return True
-    except PermissionError:
+    except ForbiddenError:
         raise
-    except Exception:
+    except Exception as e:
+        from pocketbase.errors import ClientResponseError
+
+        if isinstance(e, ClientResponseError) and e.status == 404:
+            raise ValueError("Shadow position not found")
         raise ValueError("Shadow position not found")

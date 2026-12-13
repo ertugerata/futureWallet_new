@@ -24,28 +24,9 @@ from pocketbase import PocketBase
 from pocketbase.models.record import Record
 
 import config
+from services.errors import ForbiddenError, PocketBaseAuthError, PocketBaseUnavailableError
 
 logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# PocketBase Bağlantı Hataları (Prompt 4)
-# ---------------------------------------------------------------------------
-
-
-class PocketBaseUnavailableError(Exception):
-    """PocketBase erişilemez (ağ hatası, timeout, 5xx) — hassas bilgi içermez."""
-
-    def __init__(
-        self, message: str = "PocketBase şu anda erişilemiyor", *, original: Exception | None = None
-    ):
-        super().__init__(message)
-        self.original = original
-
-
-class PocketBaseAuthError(Exception):
-    """PocketBase kimlik doğrulama hatası (401, 403) — token yenileme gerekli."""
-
-    pass
 
 
 # ---------------------------------------------------------------------------
@@ -531,7 +512,7 @@ def admin_delete(collection_name: str, record_id: str, user_id: str) -> bool:
     client = get_admin_client()
     record = _with_retry_sync(client.collection(collection_name).get_one, record_id)
     if getattr(record, "user", None) != user_id:
-        raise PermissionError("Record not owned by user")
+        raise ForbiddenError("Record not owned by user")
     return bool(_with_retry_sync(client.collection(collection_name).delete, record_id))
 
 

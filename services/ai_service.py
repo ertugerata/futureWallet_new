@@ -16,39 +16,10 @@ from typing import Any
 import httpx
 
 import config
+from services.errors import AIGenerationError, AIUnavailableError
 from services.utils import utc_now
 
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Özel istisna sınıfları (Prompt 8 – hata semantiği)
-# ---------------------------------------------------------------------------
-
-
-class AIUnavailableError(Exception):
-    """API anahtarı yok / OpenRouter yapılandırılmamış → 503."""
-
-    def __init__(self, public_message: str):
-        self.public_message = public_message
-        super().__init__(public_message)
-
-
-class AIGenerationError(Exception):
-    """Sağlayıcı hatası / tüm modeller başarısız → 502.
-
-    Attributes:
-        public_message: İstemciye güvenle dönülebilecek genel mesaj.
-        detail: Loglama için detay (anahtar/URL içermeyen, 300 karaktere kırpılmış).
-    """
-
-    def __init__(self, public_message: str, detail: str | None = None):
-        self.public_message = public_message
-        self.detail = detail or public_message
-        super().__init__(public_message)
-
-    def __str__(self) -> str:
-        return self.public_message
 
 
 # ---------------------------------------------------------------------------
@@ -313,19 +284,29 @@ def _call_openrouter_with_fallback(
                     logger.warning("OpenRouter model %s boş yanıt döndü", model_name)
                     continue
 
-                if resp.status_code in (429, 500, 502, 503, 504):
+                status = resp.status_code
+                # Fallback for: rate limit (429), server errors (5xx), model/not found/credit errors (400, 402, 404)
+                if status in (429, 500, 502, 503, 504) or status in (400, 402, 404):
                     logger.warning(
                         "OpenRouter model %s HTTP %s verdi, sonrakine geçiliyor",
                         model_name,
-                        resp.status_code,
+                        status,
                     )
-                    last_error = _truncate_for_log(f"HTTP {resp.status_code}: {resp.text}")
+                    last_error = _truncate_for_log(f"HTTP {status}: {resp.text}")
                     continue
 
-                # Diğer hatalar (4xx) - son hata olarak kaydet ama fallback'a geçme
-                last_error = _truncate_for_log(f"HTTP {resp.status_code}: {resp.text}")
+                # Auth errors (401, 403) - invalid key, stop fallback chain
+                if status in (401, 403):
+                    last_error = _truncate_for_log(f"HTTP {status}: {resp.text}")
+                    logger.error(
+                        "OpenRouter model %s auth hatası, fallback durduruluyor", model_name
+                    )
+                    raise AIUnavailableError("OpenRouter API anahtarı geçersiz veya yetkisiz")
+
+                # Other 4xx - log and stop fallback
+                last_error = _truncate_for_log(f"HTTP {status}: {resp.text}")
                 logger.error("OpenRouter model %s hatalı yanıt: %s", model_name, last_error)
-                break  # 4xx hatalarında fallback yapma
+                break
 
             except (httpx.TimeoutException, httpx.NetworkError) as net_err:
                 logger.warning("OpenRouter model %s ağ hatası: %s", model_name, net_err)

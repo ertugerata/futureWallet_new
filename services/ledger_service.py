@@ -19,6 +19,7 @@ from typing import Any, Literal, Optional
 
 from services.asset_types import _guess_asset_type
 from services.enums import TransactionType
+from services.errors import ForbiddenError, InsufficientBalanceError, NotFoundError
 from services.multi_asset_manager import AssetManager
 from services.pb import (
     admin_create,
@@ -55,10 +56,6 @@ def _get_user_lock(user_id: str) -> threading.Lock:
         lock = threading.Lock()
         _user_locks[user_id] = lock
         return lock
-
-
-class InsufficientBalanceError(Exception):
-    """Yetersiz bakiye veya stok hatası (HTTP 409 Conflict)."""
 
 
 # ---------------------------------------------------------------------------
@@ -461,10 +458,15 @@ def void_transaction(
     """İşlem kaydını voided yap (soft delete)."""
     try:
         admin_update("transactions", transaction_id, {"voided": True}, user_id)
-    except PermissionError:
-        raise PermissionError("Yetkisiz: bu işlem size ait değil")
-    except Exception:
-        raise PermissionError("İşlem bulunamadı")
+    except Exception as e:
+        from pocketbase.errors import ClientResponseError
+
+        if isinstance(e, ClientResponseError):
+            if e.status == 404:
+                raise NotFoundError(f"İşlem bulunamadı: {transaction_id}") from e
+            if e.status == 403:
+                raise ForbiddenError("Bu işlemi iptal etme yetkiniz yok") from e
+        raise
 
     return {"status": "voided", "transaction_id": transaction_id}
 

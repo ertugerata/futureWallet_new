@@ -87,7 +87,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def insufficient_balance_handler(request: Request, exc: InsufficientBalanceError):
         logger.warning("InsufficientBalance: %s (request_id=%s)", exc, _request_id(request))
         return _error_response(
-            request, status.HTTP_409_CONFLICT, "Yetersiz bakiye", error_code="INSUFFICIENT_BALANCE"
+            request, status.HTTP_409_CONFLICT, str(exc), error_code="INSUFFICIENT_BALANCE"
         )
 
     @app.exception_handler(PocketBaseUnavailableError)
@@ -123,11 +123,22 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AIGenerationError)
     async def ai_generation_handler(request: Request, exc: AIGenerationError):
         logger.error("AIGenerationError: %s (request_id=%s)", exc, _request_id(request))
+        # Use public_message if available, otherwise default
+        public_msg = getattr(exc, "public_message", "AI yanıt oluşturulamadı")
+        # Sanitize: never leak provider details, API keys, or internal error text
+        sanitized = "AI sağlayıcısı geçici olarak yanıt vermedi"
+        if (
+            public_msg
+            and "OpenRouter" not in public_msg
+            and "secret" not in public_msg.lower()
+            and "sk-or" not in public_msg.lower()
+        ):
+            sanitized = public_msg
         return _error_response(
             request,
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "AI yanıt oluşturulamadı",
-            error_code="AI_ERROR",
+            status.HTTP_502_BAD_GATEWAY,
+            sanitized,
+            error_code="AI_GENERATION_ERROR",
         )
 
     # httpx network errors
