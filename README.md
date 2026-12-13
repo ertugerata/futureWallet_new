@@ -140,6 +140,7 @@ curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/portfolio/snap
 
 Sunucu token'ı `users/auth_refresh` ile doğrular (geçersiz/süresi dolmuş → 401); tüm veri erişimi PB erişim kuralları ve uygulama tarafı sahiplik kontrolleriyle kullanıcı bazında izole edilir (başkasının kaynağı → 404). PB record ID'leri uç girişinde `^[a-z0-9]{15}$` formatında doğrulanır — biçimsiz ID path/query/body'de servise inmeden 422 döner.
 
+> **Not: PB JWT sunucuda iptal edilemez.** PocketBase JWT'leri stateless'tir; sunucu tarafında blacklist/revocation mekanizması yoktur. Çıkış yapıldığında (`/api/auth/logout`) yalnızca HttpOnly cookie temizlenir; JWT kendi `exp` süresi dolana kadar geçerli kalır. Güvenlik için PB token ömrünü (PB admin panelinde) kısaltmayı düşünün (örn. 15-30 dk). Logout sonrası token hırsızlığı riskini azaltmak için kısa TTL önerilir.
 ---
 
 ## 🐳 Docker Compose ile Çalıştırma

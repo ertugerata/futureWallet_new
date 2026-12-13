@@ -7,19 +7,63 @@ Auth, rate-limit ve ortak bağımlılıklar.
 from __future__ import annotations
 
 import logging
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from fastapi import Depends, HTTPException, Path, Request, status
 from pocketbase import PocketBase
+from pocketbase.errors import ClientResponseError
 
 from config import (
     ALLOWED_ORIGINS,
-    COOKIE_SECURE,
     TRUSTED_PROXIES,
 )
 from services.ai_service import _check_ai_rate_limit
+from services.auth_cookie import session_cookie_name
 from services.pb import get_admin_client
+
+# ---------------------------------------------------------------------------
+# Token -> User cache (LRU, max 1024 entries) for auth_refresh optimization
+# ---------------------------------------------------------------------------
+
+
+class _TokenUserCache:
+    """LRU cache for token -> user mapping. Max 1024 entries."""
+
+    def __init__(self, max_size: int = 1024):
+        self._cache: OrderedDict[str, tuple[dict, float]] = OrderedDict()
+        self._max_size = max_size
+
+    def get(self, token: str) -> dict | None:
+        """Get user data if token is cached and not expired."""
+        if token in self._cache:
+            user_data, cached_at = self._cache.pop(token)
+            # Check if cache entry is still valid (30 seconds TTL)
+            if time.time() - cached_at < 30:
+                self._cache[token] = (user_data, cached_at)
+                return user_data
+        return None
+
+    def set(self, token: str, user_data: dict) -> None:
+        """Add user data to cache."""
+        if token in self._cache:
+            self._cache.pop(token)
+        elif len(self._cache) >= self._max_size:
+            self._cache.popitem(last=False)  # Remove oldest (LRU)
+        self._cache[token] = (user_data, time.time())
+
+    def delete(self, token: str) -> None:
+        """Remove token from cache (e.g., on logout)."""
+        self._cache.pop(token, None)
+
+    def clear(self) -> None:
+        """Clear entire cache."""
+        self._cache.clear()
+
+
+_token_user_cache = _TokenUserCache()
 
 logger = logging.getLogger("futurewallet")
 
@@ -90,14 +134,14 @@ def get_client_ip(request: Request) -> str:
 
 
 def _extract_token_from_request(request: Request) -> str | None:
-    """Request'ten token çıkar (Bearer header veya fw_session cookie)."""
+    """Request'ten token çıkar (Bearer header veya session cookie)."""
     # 1. Authorization: Bearer <token>
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("bearer "):
         return auth_header[7:].strip()
 
-    # 2. fw_session cookie
-    cookie_token = request.cookies.get("fw_session")
+    # 2. session cookie (fw_session or __Host-fw_session)
+    cookie_token = request.cookies.get(session_cookie_name())
     if cookie_token:
         return cookie_token
 
@@ -111,11 +155,17 @@ def get_current_user_hybrid(request: Request) -> dict | None:
         dict with keys: id, email, token, pb (user-specific PB client)
         veya None eğer auth başarısız.
     """
+    from services.errors import PocketBaseUnavailableError
     from services.pb import get_user_client
 
     token = _extract_token_from_request(request)
     if not token:
         return None
+
+    # Check cache first
+    cached = _token_user_cache.get(token)
+    if cached:
+        return cached
 
     try:
         # User-specific PB client oluştur ve token ile doğrula
@@ -127,14 +177,29 @@ def get_current_user_hybrid(request: Request) -> dict | None:
             return None
 
         # auth_refresh başarılı olursa user_pb.auth_store zaten güncellenmiş olur
-        return {
+        user_data = {
             "id": auth_data.record.id,
             "email": auth_data.record.email,
             "token": auth_data.token,
             "pb": user_pb,
         }
-    except Exception:
+
+        # Cache the result
+        _token_user_cache.set(token, user_data)
+        return user_data
+
+    except ClientResponseError as e:
+        # PB auth errors (401, 403) -> return None (will become 401)
+        if e.status in (401, 403):
+            return None
+        # PB network/server errors (5xx) -> raise PocketBaseUnavailableError for 503
+        if e.status >= 500:
+            raise PocketBaseUnavailableError(f"PocketBase error: {e.status}")
         return None
+    except Exception as e:
+        # Network errors, timeouts -> raise PocketBaseUnavailableError for 503
+        logger.warning("auth_refresh failed: %s", e)
+        raise PocketBaseUnavailableError("PocketBase unavailable") from e
 
 
 def get_current_user(request: Request) -> CurrentUser:
@@ -242,6 +307,22 @@ def _origin_allowed(origin: str, allowed_origins: set[str]) -> bool:
     return False
 
 
+def _check_same_origin(request: Request, origin: str | None, referer: str | None) -> bool:
+    """Check if request is same-origin (Origin or Referer matches request host)."""
+
+    request_host = request.headers.get("host", "")
+    request_scheme = request.url.scheme
+    request_origin = f"{request_scheme}://{request_host}"
+
+    if origin:
+        if origin == request_origin:
+            return True
+    if referer:
+        if referer.startswith(request_origin):
+            return True
+    return False
+
+
 def csrf_protect(request: Request) -> None:
     """CSRF protection for cookie-based authentication on unsafe methods.
 
@@ -249,6 +330,7 @@ def csrf_protect(request: Request) -> None:
     - Only applies to unsafe methods (POST, PUT, PATCH, DELETE)
     - Only applies when authentication is via cookie (no Bearer token)
     - Requires exact Origin match with ALLOWED_ORIGINS (scheme, host, port)
+    - If ALLOWED_ORIGINS is empty, allow same-origin requests (Origin == request Host)
     - If no Origin, checks Referer with exact match
     - Also requires X-Requested-With: XMLHttpRequest header (defense in depth)
     - Bearer token requests are exempt
@@ -262,21 +344,14 @@ def csrf_protect(request: Request) -> None:
     if auth_header.lower().startswith("bearer "):
         return
 
-    # Check for cookie-based auth (fw_session or __Host-fw_session)
-    cookie_name = "__Host-fw_session" if COOKIE_SECURE else "fw_session"
-    cookie_token = request.cookies.get(cookie_name)
+    # Check for cookie-based auth
+    cookie_token = request.cookies.get(session_cookie_name())
     if not cookie_token:
         # No cookie auth, skip CSRF (might be unauthenticated endpoint)
         return
 
     # Cookie-based auth: enforce CSRF
     allowed_origins = {o.strip() for o in ALLOWED_ORIGINS.split(",") if o.strip()}
-    if not allowed_origins:
-        # No allowed origins configured, deny all cookie-based unsafe requests
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="CSRF koruması: ALLOWED_ORIGINS yapılandırılmamış",
-        )
 
     origin = request.headers.get("origin")
     referer = request.headers.get("referer")
@@ -289,7 +364,16 @@ def csrf_protect(request: Request) -> None:
             detail="CSRF koruması: X-Requested-With başlığı eksik",
         )
 
-    # Check Origin first (exact match)
+    # If ALLOWED_ORIGINS is empty, allow same-origin requests
+    if not allowed_origins:
+        if not _check_same_origin(request, origin, referer):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="CSRF koruması: Origin/Referer başlığı eksik veya same-origin değil",
+            )
+        return
+
+    # ALLOWED_ORIGINS configured: exact match required
     if origin:
         if not _origin_allowed(origin, allowed_origins):
             raise HTTPException(

@@ -4,6 +4,8 @@ Auth Router – /api/auth/*
 
 from __future__ import annotations
 
+import base64
+import json
 import time
 from collections import defaultdict
 
@@ -11,8 +13,34 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from api.dependencies import csrf_protect, get_client_ip, get_current_user
 from api.schemas import CurrentUser, LoginRequest
-from config import COOKIE_SECURE, LOGIN_RATE_LIMIT_PER_MINUTE
+from config import ALLOWED_ORIGINS, LOGIN_RATE_LIMIT_PER_MINUTE
+from services.auth_cookie import (
+    delete_session_cookie_attrs,
+    session_cookie_attrs,
+    session_cookie_name,
+)
 from services.pb import new_anonymous_client
+
+
+def _jwt_exp_timestamp(token: str) -> int | None:
+    """Extract exp claim from JWT token (base64 payload, no verification)."""
+    try:
+        # JWT format: header.payload.signature
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        payload = parts[1]
+        # Add padding if needed
+        padding = "=" * (-len(payload) % 4)
+        decoded = base64.urlsafe_b64decode(payload + padding)
+        claims = json.loads(decoded)
+        exp = claims.get("exp")
+        if isinstance(exp, int):
+            return exp
+    except Exception:
+        pass
+    return None
+
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -41,28 +69,43 @@ def _reset_login_rate_limit(ip: str, identity: str) -> None:
     _login_attempts.pop(key, None)
 
 
-def _cookie_name() -> str:
-    """Cookie name: __Host-fw_session when Secure, fw_session when not."""
-    return "__Host-fw_session" if COOKIE_SECURE else "fw_session"
-
-
-def _cookie_attrs() -> dict:
-    """Common cookie attributes."""
-    return {
-        "httponly": True,
-        "secure": COOKIE_SECURE,
-        "samesite": "strict",
-        "path": "/",
-    }
-
-
-@router.post("/login", dependencies=[Depends(csrf_protect)])
+@router.post("/login")
 async def login(
     request: Request,
     response: Response,
     body: LoginRequest,
 ):
     """PB email/şifre ile giriş, HttpOnly cookie set eder."""
+    # CSRF: login uses Origin/Referer check (no cookie yet), no X-Requested-With required
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    request_host = request.headers.get("host", "")
+    request_scheme = request.url.scheme
+    request_origin = f"{request_scheme}://{request_host}"
+
+    # Allow same-origin or configured ALLOWED_ORIGINS
+    allowed_origins = {o.strip() for o in ALLOWED_ORIGINS.split(",") if o.strip()}
+    origin_ok = False
+    if origin:
+        if allowed_origins:
+            # Exact match against ALLOWED_ORIGINS
+            for allowed in allowed_origins:
+                if origin == allowed:
+                    origin_ok = True
+                    break
+        # Same-origin check
+        elif origin == request_origin:
+            origin_ok = True
+    elif referer:
+        if referer.startswith(request_origin):
+            origin_ok = True
+
+    if not origin_ok:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF koruması: geçersiz Origin/Referer",
+        )
+
     ip = get_client_ip(request)
     _check_login_rate_limit(ip, body.identity)
 
@@ -79,18 +122,19 @@ async def login(
 
     _reset_login_rate_limit(ip, body.identity)
 
-    # HttpOnly cookie set et
-    cookie_max_age = min(
-        60 * 60 * 24 * 30, getattr(auth_data.record, "token_exp", 0) - int(time.time())
-    )
-    if cookie_max_age <= 0:
+    # HttpOnly cookie set et - use JWT exp claim for max_age
+    exp_ts = _jwt_exp_timestamp(auth_data.token)
+    now = int(time.time())
+    if exp_ts and exp_ts > now:
+        cookie_max_age = min(60 * 60 * 24 * 30, exp_ts - now)
+    else:
         cookie_max_age = 60 * 60 * 24 * 30  # fallback 30 days
 
     response.set_cookie(
-        key=_cookie_name(),
+        key=session_cookie_name(),
         value=auth_data.token,
         max_age=cookie_max_age,
-        **_cookie_attrs(),
+        **session_cookie_attrs(),
     )
 
     # No token in JSON response (Bearer clients get token directly from PB)
@@ -103,11 +147,16 @@ async def login(
 
 
 @router.post("/logout", dependencies=[Depends(csrf_protect)])
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
     """Cookie'yi temizler."""
-    response.delete_cookie(
-        key=_cookie_name(), path="/", secure=COOKIE_SECURE, httponly=True, samesite="strict"
-    )
+    # Invalidate token cache
+    from api.dependencies import _token_user_cache
+
+    token = request.cookies.get(session_cookie_name())
+    if token:
+        _token_user_cache.delete(token)
+
+    response.delete_cookie(key=session_cookie_name(), **delete_session_cookie_attrs())
     return {"status": "logged_out"}
 
 

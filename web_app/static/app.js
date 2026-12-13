@@ -46,9 +46,15 @@ async function api(path, opts = {}) {
   for (const [k, v] of Object.entries(opts.params || {})) {
     if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, String(v));
   }
+  const method = (opts.method || 'GET').toUpperCase();
+  const headers = { 'Content-Type': 'application/json' };
+  // CSRF defense: X-Requested-With for unsafe methods (cookie-based auth)
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    headers['X-Requested-With'] = 'XMLHttpRequest';
+  }
   const res = await fetch(u.toString(), {
-    method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json' },
+    method: method,
+    headers: headers,
     credentials: 'same-origin',
     body: opts.body != null ? JSON.stringify(opts.body) : undefined,
   });
