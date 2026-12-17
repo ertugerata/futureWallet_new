@@ -20,9 +20,15 @@ from config import (
     ALLOWED_ORIGINS,
     TRUSTED_PROXIES,
 )
-from services.ai_service import _check_ai_rate_limit
 from services.auth_cookie import session_cookie_name
 from services.pb import get_admin_client
+from services.rate_limit import (
+    check_ai_rate_limit,
+    check_narrative_rate_limit,
+    check_retrospective_rate_limit,
+    check_simulation_rate_limit,
+    check_value_series_rate_limit,
+)
 
 # ---------------------------------------------------------------------------
 # Token -> User cache (LRU, max 1024 entries) for auth_refresh optimization
@@ -232,8 +238,8 @@ def get_optional_current_user(request: Request) -> Optional[CurrentUser]:
 
 
 def check_ai_rate_limit_dependency(user: CurrentUser = Depends(get_current_user)) -> None:
-    """AI endpoint'leri için hız sınırı kontrolü."""
-    allowed, retry_after = _check_ai_rate_limit(user.id, "retrospective")
+    """AI endpoint'leri için hız sınırı kontrolü (retrospective kategorisi)."""
+    allowed, retry_after = check_ai_rate_limit(user.id, "retrospective")
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -247,9 +253,7 @@ def check_retrospective_rate_limit_dependency(
     user: CurrentUser = Depends(get_current_user),
 ) -> None:
     """Retrospektif endpoint'i için hız sınırı kontrolü (decision_id bazlı, 1 dk 1 istek)."""
-    from services.ai_service import _check_retrospective_rate_limit
-
-    allowed, retry_after = _check_retrospective_rate_limit(user.id, decision_id)
+    allowed, retry_after = check_retrospective_rate_limit(user.id, decision_id)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -260,7 +264,7 @@ def check_retrospective_rate_limit_dependency(
 
 def check_narrative_rate_limit_dependency(user: CurrentUser = Depends(get_current_user)) -> None:
     """Narrative endpoint'i için hız sınırı kontrolü."""
-    allowed, retry_after = _check_ai_rate_limit(user.id, "narrative")
+    allowed, retry_after = check_narrative_rate_limit(user.id)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -271,11 +275,22 @@ def check_narrative_rate_limit_dependency(user: CurrentUser = Depends(get_curren
 
 def check_value_series_rate_limit_dependency(user: CurrentUser = Depends(get_current_user)) -> None:
     """Value-series endpoint'i için hız sınırı kontrolü."""
-    allowed, retry_after = _check_ai_rate_limit(user.id, "value_series")
+    allowed, retry_after = check_value_series_rate_limit(user.id)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Value-series hız sınırı aşıldı",
+            headers={"Retry-After": str(retry_after or 60)},
+        )
+
+
+def check_simulation_rate_limit_dependency(user: CurrentUser = Depends(get_current_user)) -> None:
+    """Simulation (monte-carlo, stress-test) endpoint'leri için hız sınırı kontrolü."""
+    allowed, retry_after = check_simulation_rate_limit(user.id)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Simulation hız sınırı aşıldı",
             headers={"Retry-After": str(retry_after or 60)},
         )
 

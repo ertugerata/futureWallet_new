@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 
 
 @router.get("")
-async def list_transactions(
+def list_transactions(
     limit: int = Query(100, ge=1, le=500),
     asset_symbol: str | None = Query(None),
     tx_type: str | None = Query(None),
@@ -38,7 +38,7 @@ async def list_transactions(
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(csrf_protect)])
-async def create_transaction(
+def create_transaction(
     body: TransactionCreateRequest,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
@@ -59,7 +59,7 @@ async def create_transaction(
 
 
 @router.get("/{transaction_id}")
-async def get_transaction(
+def get_transaction(
     transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
@@ -77,7 +77,7 @@ async def get_transaction(
 @router.delete(
     "/{transaction_id}", status_code=status.HTTP_200_OK, dependencies=[Depends(csrf_protect)]
 )
-async def void_transaction(
+def void_transaction(
     transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),

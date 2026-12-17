@@ -126,7 +126,8 @@ def test_narrative_rate_limited(api_client, auth_headers, monkeypatch):
 @pytest.mark.pb
 def test_ai_error_does_not_leak_provider_body(api_client, auth_headers, monkeypatch):
     import api.app as appmod
-    from services.ai_service import AIGenerationError, reset_ai_rate_limits
+    from services.ai_service import AIGenerationError
+    from services.rate_limit import reset_ai_rate_limits
 
     reset_ai_rate_limits()
 

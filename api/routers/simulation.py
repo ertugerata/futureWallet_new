@@ -9,6 +9,7 @@ from pocketbase import PocketBase
 
 from api.dependencies import (
     check_narrative_rate_limit_dependency,
+    check_simulation_rate_limit_dependency,
     csrf_protect,
     get_current_user,
     get_pb_admin,
@@ -24,8 +25,8 @@ from api.schemas import (
 router = APIRouter(prefix="/api/simulation", tags=["simulation"])
 
 
-@router.get("/monte-carlo")
-async def monte_carlo(
+@router.get("/monte-carlo", dependencies=[Depends(check_simulation_rate_limit_dependency)])
+def monte_carlo(
     assets: str = Query(..., description="Virgülle ayrılmış semboller (örn: BTC,ETH,GC=F)"),
     days: int | None = Query(None, ge=1, le=756, description="Gün sayısı; boşsa 3/6/12 ay"),
     simulations: int = Query(10000, ge=100, le=20000, description="Patika sayısı"),
@@ -59,8 +60,12 @@ async def monte_carlo(
     if len(pct_list) > 7:
         raise HTTPException(400, "En fazla 7 percentil belirtebilirsiniz.")
 
-    max_horizon = 252 if days is None else days
-    cells = simulations * max_horizon * max(1, len(asset_list))
+    # days=None durumunda 63+126+252=441 gün toplamı için hücre bütçesi hesapla
+    if days is None:
+        total_horizon_days = 63 + 126 + 252  # 441
+    else:
+        total_horizon_days = days
+    cells = simulations * total_horizon_days * max(1, len(asset_list))
     if cells > 10_000_000:
         raise HTTPException(
             422,
@@ -93,8 +98,11 @@ async def monte_carlo(
     )
 
 
-@router.post("/stress-test", dependencies=[Depends(csrf_protect)])
-async def stress_test(
+@router.post(
+    "/stress-test",
+    dependencies=[Depends(csrf_protect), Depends(check_simulation_rate_limit_dependency)],
+)
+def stress_test(
     body: StressTestRequest,
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
@@ -117,12 +125,14 @@ async def stress_test(
     return result
 
 
-@router.post("/narrative", dependencies=[Depends(csrf_protect)])
-async def narrative(
+@router.post(
+    "/narrative",
+    dependencies=[Depends(csrf_protect), Depends(check_narrative_rate_limit_dependency)],
+)
+def narrative(
     request: Request,
     body: NarrativeRequest,
     current_user: CurrentUser = Depends(get_current_user),
-    _rate_limit: None = Depends(check_narrative_rate_limit_dependency),
 ):
     """Monte Carlo / stres test sonucu için Türkçe risk anlatısı."""
     from api.app import srv_generate_risk_narrative

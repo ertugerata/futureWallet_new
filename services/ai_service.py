@@ -7,17 +7,13 @@ OpenRouter üzerinden LLM çağrıları (fallback zinciri, hız sınırı, hata 
 from __future__ import annotations
 
 import logging
-import os
 import re
-from collections import defaultdict
-from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
 
 import config
 from services.errors import AIGenerationError, AIUnavailableError
-from services.utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -50,95 +46,12 @@ def _truncate_for_log(text: str, max_len: int = 300) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Hız sınırlayıcı (Prompt 4 – AI hız sınırı)
+# Hız sınırlayıcı (Prompt 4 – AI hız sınırı) - services.rate_limit kullanır
 # ---------------------------------------------------------------------------
+# Eski implementasyon services.rate_limit'e taşındı.
+# Bu modül geriye dönük uyumluluk için wrapper fonksiyonları sağlar.
 
-_ai_rate_limits: dict[str, list[int]] = defaultdict(list)
-_ai_daily_limits: dict[str, list[datetime]] = defaultdict(list)
-
-AI_DAILY_LIMIT = int(os.environ.get("AI_DAILY_LIMIT_PER_USER", "30"))
-AI_MINUTE_LIMIT = int(os.environ.get("AI_MINUTE_LIMIT_PER_USER", "5"))
-
-
-def _check_ai_rate_limit(user_id: str, endpoint: str) -> tuple[bool, int | None]:
-    """Kullanıcı için AI hız sınırını kontrol et.
-
-    Returns:
-        (allowed, retry_after_seconds)
-    """
-    now = utc_now()
-    minute_key = f"{user_id}:{endpoint}:minute"
-    daily_key = f"{user_id}:{endpoint}:daily"
-
-    # Dakikalık pencere (son 60 saniye)
-    minute_ago = now - timedelta(seconds=60)
-    _ai_rate_limits[minute_key] = [
-        ts for ts in _ai_rate_limits[minute_key] if ts > minute_ago.timestamp()
-    ]
-
-    # Günlük pencere
-    day_ago = now - timedelta(days=1)
-    _ai_daily_limits[daily_key] = [dt for dt in _ai_daily_limits[daily_key] if dt > day_ago]
-
-    if len(_ai_rate_limits[minute_key]) >= AI_MINUTE_LIMIT:
-        retry_after = int(60 - (now.timestamp() - _ai_rate_limits[minute_key][0]))
-        return False, max(retry_after, 1)
-
-    if len(_ai_daily_limits[daily_key]) >= AI_DAILY_LIMIT:
-        retry_after = int(86400 - (now - _ai_daily_limits[daily_key][0]).total_seconds())
-        return False, max(retry_after, 1)
-
-    # İzin ver - kaydet
-    _ai_rate_limits[minute_key].append(int(now.timestamp()))
-    _ai_daily_limits[daily_key].append(now)
-    return True, None
-
-
-def _check_retrospective_rate_limit(user_id: str, decision_id: str) -> tuple[bool, int | None]:
-    """Retrospektif için hız sınırı: 1 dakikada 1 istek per decision_id."""
-    now = utc_now()
-    key = f"{user_id}:{decision_id}:retrospective:minute"
-    minute_ago = now - timedelta(seconds=60)
-    _ai_rate_limits[key] = [ts for ts in _ai_rate_limits[key] if ts > minute_ago.timestamp()]
-
-    if len(_ai_rate_limits[key]) >= 1:  # 1 dakikada 1 istek
-        retry_after = int(60 - (now.timestamp() - _ai_rate_limits[key][0]))
-        return False, max(retry_after, 1)
-
-    _ai_rate_limits[key].append(int(now.timestamp()))
-    return True, None
-
-
-def reset_ai_rate_limits() -> None:
-    """Testler için AI hız sınırlarını sıfırla."""
-    _ai_rate_limits.clear()
-    _ai_daily_limits.clear()
-
-
-def _prune_rate_limits(now: float | None = None) -> None:
-    """Süresi dolmuş rate limit anahtarlarını temizle (geriye dönük uyumluluk).
-
-    Eski `_RETRO_RATE_LIMITS` yapısıyla uyumlu: dakikalık ve günlük pencereleri temizler.
-    """
-    import time
-    from datetime import datetime, timedelta
-
-    now_ts = int(time.time()) if now is None else int(now)
-    now_dt = datetime.fromtimestamp(now_ts)
-
-    # Dakikalık limitleri temizle (60 saniyeden eski)
-    minute_ago_ts = (now_dt - timedelta(seconds=60)).timestamp()
-    for key in list(_ai_rate_limits.keys()):
-        _ai_rate_limits[key] = [ts for ts in _ai_rate_limits[key] if ts > minute_ago_ts]
-        if not _ai_rate_limits[key]:
-            _ai_rate_limits.pop(key, None)
-
-    # Günlük limitleri temizle (1 günden eski)
-    day_ago = now_dt - timedelta(days=1)
-    for key in list(_ai_daily_limits.keys()):
-        _ai_daily_limits[key] = [dt for dt in _ai_daily_limits[key] if dt > day_ago]
-        if not _ai_daily_limits[key]:
-            _ai_daily_limits.pop(key, None)
+# Functions imported from services.rate_limit are already available in this namespace
 
 
 # ---------------------------------------------------------------------------

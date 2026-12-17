@@ -140,3 +140,37 @@ COOKIE_SECURE: bool = environ.get("COOKIE_SECURE", "false").lower() == "true"
 
 # LOGIN_RATE_LIMIT_PER_MINUTE: Giriş denemesi dakikada limit (IP + identity başına).
 LOGIN_RATE_LIMIT_PER_MINUTE: int = int(environ.get("LOGIN_RATE_LIMIT_PER_MINUTE", "5"))
+
+# LOGIN_IP_MINUTE_LIMIT: Giriş denemesi dakikada limit (sadece IP başına).
+LOGIN_IP_MINUTE_LIMIT: int = int(environ.get("LOGIN_IP_MINUTE_LIMIT", "20"))
+
+# LOGIN_GLOBAL_MINUTE_LIMIT: Giriş denemesi dakikada global limit (tüm IP'ler).
+LOGIN_GLOBAL_MINUTE_LIMIT: int = int(environ.get("LOGIN_GLOBAL_MINUTE_LIMIT", "100"))
+
+# ---------------------------------------------------------------------------
+# Hız Sınırları (Prompt 3 – Event loop, hız sınırları ve DoS yüzeyi)
+# ---------------------------------------------------------------------------
+
+# AI_DAILY_LIMIT_PER_USER: Kullanıcı başına günlük AI istek limiti.
+AI_DAILY_LIMIT_PER_USER: int = int(environ.get("AI_DAILY_LIMIT_PER_USER", "30"))
+
+# AI_MINUTE_LIMIT_PER_USER: Kullanıcı başına dakikalık AI istek limiti.
+AI_MINUTE_LIMIT_PER_USER: int = int(environ.get("AI_MINUTE_LIMIT_PER_USER", "5"))
+
+# VALUE_SERIES_MINUTE_LIMIT: Value-series endpoint dakikalık limit (kullanıcı başına).
+VALUE_SERIES_MINUTE_LIMIT: int = int(environ.get("VALUE_SERIES_MINUTE_LIMIT", "10"))
+
+# VALUE_SERIES_DAILY_LIMIT: Value-series endpoint günlük limit (kullanıcı başına).
+VALUE_SERIES_DAILY_LIMIT: int = int(environ.get("VALUE_SERIES_DAILY_LIMIT", "100"))
+
+# SIMULATION_MINUTE_LIMIT: Simulation (monte-carlo, stress-test) dakikalık limit (kullanıcı başına).
+SIMULATION_MINUTE_LIMIT: int = int(environ.get("SIMULATION_MINUTE_LIMIT", "6"))
+
+# SIMULATION_DAILY_LIMIT: Simulation (monte-carlo, stress-test) günlük limit (kullanıcı başına).
+SIMULATION_DAILY_LIMIT: int = int(environ.get("SIMULATION_DAILY_LIMIT", "60"))
+
+# NARRATIVE_MINUTE_LIMIT: Narrative endpoint dakikalık limit (kullanıcı başına).
+NARRATIVE_MINUTE_LIMIT: int = int(environ.get("NARRATIVE_MINUTE_LIMIT", "5"))
+
+# NARRATIVE_DAILY_LIMIT: Narrative endpoint günlük limit (kullanıcı başına).
+NARRATIVE_DAILY_LIMIT: int = int(environ.get("NARRATIVE_DAILY_LIMIT", "30"))

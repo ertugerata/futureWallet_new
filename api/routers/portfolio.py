@@ -9,7 +9,12 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pocketbase import PocketBase
 
-from api.dependencies import csrf_protect, get_current_user, get_pb_user
+from api.dependencies import (
+    check_value_series_rate_limit_dependency,
+    csrf_protect,
+    get_current_user,
+    get_pb_user,
+)
 from api.schemas import (
     BenchmarkCompareRequest,
     CurrentUser,
@@ -21,7 +26,7 @@ router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
 
 @router.get("/snapshot")
-async def get_snapshot(
+def get_snapshot(
     as_of: str | None = None,
     base_currency: str = "USD",
     pb: PocketBase = Depends(get_pb_user),
@@ -42,7 +47,7 @@ async def get_snapshot(
 
 
 @router.post("/time-travel", dependencies=[Depends(csrf_protect)])
-async def time_travel(
+def time_travel(
     body: TimeTravelRequest,
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
@@ -60,7 +65,7 @@ async def time_travel(
 
 
 @router.post("/real-valuation", dependencies=[Depends(csrf_protect)])
-async def real_valuation(
+def real_valuation(
     body: RealValuationRequest,
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
@@ -79,7 +84,7 @@ async def real_valuation(
 
 
 @router.post("/benchmark", dependencies=[Depends(csrf_protect)])
-async def benchmark_compare(
+def benchmark_compare(
     body: BenchmarkCompareRequest,
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
@@ -190,8 +195,8 @@ def _detect_currency(base_currency: str, user_id: str, end: date) -> str:
     return base_currency
 
 
-@router.get("/value-series")
-async def value_series(
+@router.get("/value-series", dependencies=[Depends(check_value_series_rate_limit_dependency)])
+def value_series(
     start_date: str,
     end_date: str | None = None,
     step: str = "daily",
@@ -225,7 +230,7 @@ async def value_series(
 
 
 @router.get("/market-prices")
-async def get_market_prices(
+def get_market_prices(
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):

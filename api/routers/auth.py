@@ -7,19 +7,19 @@ from __future__ import annotations
 import base64
 import json
 import time
-from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from api.dependencies import csrf_protect, get_client_ip, get_current_user
 from api.schemas import CurrentUser, LoginRequest
-from config import ALLOWED_ORIGINS, LOGIN_RATE_LIMIT_PER_MINUTE
+from config import ALLOWED_ORIGINS
 from services.auth_cookie import (
     delete_session_cookie_attrs,
     session_cookie_attrs,
     session_cookie_name,
 )
 from services.pb import new_anonymous_client
+from services.rate_limit import check_login_rate_limit
 
 
 def _jwt_exp_timestamp(token: str) -> int | None:
@@ -45,32 +45,12 @@ def _jwt_exp_timestamp(token: str) -> int | None:
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 # In-memory rate limiter for login attempts: {(ip, identity): [timestamps]}
-_login_attempts: dict[tuple[str, str], list[float]] = defaultdict(list)
-
-
-def _check_login_rate_limit(ip: str, identity: str) -> None:
-    """Check login rate limit (per IP + identity per minute)."""
-    now = time.time()
-    key = (ip, identity.lower())
-    # Clean old attempts (> 60 seconds)
-    _login_attempts[key] = [ts for ts in _login_attempts[key] if now - ts < 60]
-    if len(_login_attempts[key]) >= LOGIN_RATE_LIMIT_PER_MINUTE:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Çok fazla giriş denemesi. Lütfen bir dakika bekleyin.",
-            headers={"Retry-After": "60"},
-        )
-    _login_attempts[key].append(now)
-
-
-def _reset_login_rate_limit(ip: str, identity: str) -> None:
-    """Reset login rate limit on successful login."""
-    key = (ip, identity.lower())
-    _login_attempts.pop(key, None)
+# Login rate limiting now handled by services.rate_limit.check_login_rate_limit
+# (IP-only, global, and IP+identity checks)
 
 
 @router.post("/login")
-async def login(
+def login(
     request: Request,
     response: Response,
     body: LoginRequest,
@@ -107,7 +87,13 @@ async def login(
         )
 
     ip = get_client_ip(request)
-    _check_login_rate_limit(ip, body.identity)
+    allowed, retry_after = check_login_rate_limit(ip, body.identity)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Çok fazla giriş denemesi. Lütfen bir dakika bekleyin.",
+            headers={"Retry-After": str(retry_after or 60)},
+        )
 
     # Use anonymous client for auth (doesn't pollute shared admin client)
     anon_client = new_anonymous_client()
@@ -120,7 +106,7 @@ async def login(
             detail="Geçersiz kimlik bilgileri",
         ) from e
 
-    _reset_login_rate_limit(ip, body.identity)
+    # Login successful - new rate limiter handles reset automatically
 
     # HttpOnly cookie set et - use JWT exp claim for max_age
     exp_ts = _jwt_exp_timestamp(auth_data.token)
@@ -147,7 +133,7 @@ async def login(
 
 
 @router.post("/logout", dependencies=[Depends(csrf_protect)])
-async def logout(request: Request, response: Response):
+def logout(request: Request, response: Response):
     """Cookie'yi temizler."""
     # Invalidate token cache
     from api.dependencies import _token_user_cache
@@ -161,7 +147,7 @@ async def logout(request: Request, response: Response):
 
 
 @router.get("/me")
-async def get_me(current_user: CurrentUser = Depends(get_current_user)):
+def get_me(current_user: CurrentUser = Depends(get_current_user)):
     """Mevcut kullanıcı bilgilerini döner."""
     return {
         "id": current_user.id,

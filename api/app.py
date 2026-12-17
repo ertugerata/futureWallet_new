@@ -325,16 +325,12 @@ app = create_app()
 # Geriye dönük uyumluluk (testler için)
 # ---------------------------------------------------------------------------
 
-from services.ai_service import (
-    _ai_rate_limits,
-)
 from services.ai_service import generate_risk_narrative as srv_generate_risk_narrative  # noqa: F401
+from services.rate_limit import reset_all_limiters as reset_ai_rate_limits
 
 
 def reset_rate_limits() -> None:
     """Testler için AI hız sınırlarını sıfırla."""
-    from services.ai_service import reset_ai_rate_limits
-
     reset_ai_rate_limits()
 
 
@@ -352,13 +348,13 @@ def _prune_rate_limits(now: float | None = None) -> None:
             _RETRO_RATE_LIMITS.pop(k, None)
 
 
-# Eski isimler için alias (ai_service kullanımı)
-_RETRO_RATE_LIMITS_ALIAS = _ai_rate_limits
+# Eski isimler için alias (ai_service kullanımı) - artık services.rate_limit kullanılır
+_RETRO_RATE_LIMITS_ALIAS: dict = {}
 
 
 def _prune_rate_limits_ai(now: float | None = None) -> None:
-    """AI rate limit temizleme (services.ai_service._prune_rate_limits)."""
-    from services.ai_service import _prune_rate_limits as _svc_prune
+    """AI rate limit temizleme (services.rate_limit._prune_rate_limits)."""
+    from services.rate_limit import _prune_rate_limits as _svc_prune
 
     _svc_prune(now=now)
 

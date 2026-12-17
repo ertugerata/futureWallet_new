@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/decisions", tags=["decisions"])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(csrf_protect)])
-async def create_decision(
+def create_decision(
     body: DecisionCreateRequest,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
@@ -50,7 +50,7 @@ async def create_decision(
 
 
 @router.get("")
-async def list_decisions(
+def list_decisions(
     status: str | None = Query(None, pattern="^(OPEN|EXPIRED|REVIEWED|CLOSED)$"),
     limit: int = Query(100, ge=1, le=500),
     asset_symbol: str | None = Query(None),
@@ -72,7 +72,7 @@ async def list_decisions(
 
 
 @router.get("/stats")
-async def get_decision_stats(
+def get_decision_stats(
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -85,7 +85,7 @@ async def get_decision_stats(
 
 
 @router.get("/{decision_id}")
-async def get_decision(
+def get_decision(
     decision_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
@@ -100,7 +100,7 @@ async def get_decision(
 
 
 @router.put("/{decision_id}", dependencies=[Depends(csrf_protect)])
-async def update_decision(
+def update_decision(
     decision_id: str,
     body: DecisionUpdateRequest,
     pb: PocketBase = Depends(get_pb_admin),
@@ -121,7 +121,7 @@ async def update_decision(
 
 
 @router.delete("/{decision_id}", dependencies=[Depends(csrf_protect)])
-async def delete_decision(
+def delete_decision(
     decision_id: str,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
@@ -137,7 +137,7 @@ async def delete_decision(
 
 
 @router.post("/{decision_id}/close", dependencies=[Depends(csrf_protect)])
-async def close_decision(
+def close_decision(
     decision_id: str,
     body: DecisionCloseRequest | None = None,
     pb: PocketBase = Depends(get_pb_admin),
@@ -155,7 +155,7 @@ async def close_decision(
 
 
 @router.get("/{decision_id}/target-check")
-async def check_decision_target(
+def check_decision_target(
     decision_id: str,
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
@@ -173,7 +173,7 @@ async def check_decision_target(
 
 
 @router.post("/{decision_id}/evaluate", dependencies=[Depends(csrf_protect)])
-async def evaluate_decision(
+def evaluate_decision(
     decision_id: str,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
@@ -190,13 +190,15 @@ async def evaluate_decision(
     return result
 
 
-@router.post("/{decision_id}/retrospective", dependencies=[Depends(csrf_protect)])
-async def generate_retrospective(
+@router.post(
+    "/{decision_id}/retrospective",
+    dependencies=[Depends(csrf_protect), Depends(check_retrospective_rate_limit_dependency)],
+)
+def generate_retrospective(
     decision_id: str,
     body: DecisionRetrospectiveRequest | None = None,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
-    _rate_limit: None = Depends(check_retrospective_rate_limit_dependency),
 ):
     """Karar için AI post-mortem metni üretir."""
     from services.decision_service import generate_ai_retrospective as svc_generate_ai_retrospective
