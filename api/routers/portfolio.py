@@ -4,7 +4,9 @@ Portfolio Router – /api/portfolio/*
 
 from __future__ import annotations
 
+import math
 from datetime import date, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pocketbase import PocketBase
@@ -21,6 +23,20 @@ from api.schemas import (
     RealValuationRequest,
     TimeTravelRequest,
 )
+
+
+def _sanitize_floats(obj: Any) -> Any:
+    """Recursively replace NaN/inf with None in dict/list structures for JSON safety."""
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            return None
+        return obj
+    if isinstance(obj, dict):
+        return {k: _sanitize_floats(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_floats(v) for v in obj]
+    return obj
+
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
@@ -43,7 +59,7 @@ def get_snapshot(
         as_of=as_of_date,
         base_currency=base_currency,
     )
-    return result
+    return _sanitize_floats(result)
 
 
 @router.post("/time-travel", dependencies=[Depends(csrf_protect)])
@@ -217,7 +233,7 @@ def value_series(
         dates=dates,
         base_currency=detected_currency,
     )
-    return {
+    response = {
         "start_date": start.isoformat(),
         "end_date": end.isoformat(),
         "step": step,
@@ -227,6 +243,7 @@ def value_series(
             for d, s in sorted(snapshots.items())
         ],
     }
+    return _sanitize_floats(response)
 
 
 @router.get("/market-prices")

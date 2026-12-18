@@ -108,7 +108,7 @@ def test_value_series_no_lookahead_no_double_count(pb_clean, make_user) -> None:
             "quantity": 1.0,
             "price": 50000.0,
             "fee": 0.0,
-            "timestamp": (buy_date + timedelta(days=1)).isoformat() + " 00:00:00.000Z",
+            "timestamp": buy_date.isoformat() + " 00:00:00.000Z",
             "voided": False,
         }
     )

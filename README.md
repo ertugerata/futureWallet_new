@@ -214,6 +214,23 @@ mypy api services...   → Success: no issues found
 
 ---
 
+## 🔒 Çoklu Worker (WEB_CONCURRENCY > 1) Uyarısı
+
+FutureWallet şu anda süreç içi `threading.Lock` ile kullanıcı bazlı kilitleme yapar (`services/ledger_service.py:_get_user_lock`). Bu tek worker (`WEB_CONCURRENCY=1`) için yeterlidir.
+
+**`WEB_CONCURRENCY > 1` (Gunicorn çoklu worker) ile üretimda çalışırken:**
+- Süreç içi kilitler işlemler arası paylaşılmaz → kontrol-sonra-yaz yarışı riski (add_transaction, void_transaction)
+- Rate limiter sözlükleri (`services/rate_limit.py`) süreç başına yinelenir → limitler bypass edilebilir
+
+**Faz 2 için gerekenler:**
+- Dağıtık kilit: Redis tabanlı `SETNX`/`Redlock` (Redis `redis-py` + `redis-lock` veya `redis-py` native)
+- Merkezi rate limiter: Redis sorted sets (sliding window) veya token bucket
+- PB koleksiyonu için `user` alanı unique index + `filter` atomikliği yeterli ama uygulamaköprüsü kilitlenmeli
+
+Şimdilik **tek worker** (`WEB_CONCURRENCY=1`, `SCHEDULER_LEADER=true`) ile çalıştırın. `docker-compose.yml` bu durumu varsayılan olarak sağlar.
+
+---
+
 ## 🔴 v7 Kritik Sertleştirme Özeti (P1-P7 Tamamlandı)
 
 | Phase | Konu | Durum |

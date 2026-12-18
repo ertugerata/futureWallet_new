@@ -76,9 +76,17 @@ def _tx_get(tx: Any, key: str, default: Any = None) -> Any:
 
 def _build_holdings_from_transactions(
     transactions: list[Any],
-) -> dict[str, AssetHolding]:
-    """PB transactions kayıtları → net pozisyonlar."""
+) -> tuple[dict[str, AssetHolding], float, float]:
+    """PB transactions kayıtları → (net pozisyonlar, realized_proceeds, realized_pnl).
+
+    Returns:
+        holdings: sembol -> AssetHolding dict
+        realized_proceeds: toplam satış hasılatı (nett fee)
+        realized_pnl: toplam gerçekleşmiş kar/zarar
+    """
     holdings: dict[str, AssetHolding] = {}
+    realized_proceeds = 0.0
+    realized_pnl = 0.0
 
     for tx in transactions:
         if _tx_get(tx, "voided", False):
@@ -105,17 +113,46 @@ def _build_holdings_from_transactions(
             h["quantity"] += quantity
             if h["quantity"] > 0:
                 h["average_cost"] = h["total_cost"] / h["quantity"]
+            # BUY nakit akışı: CASH kovasından düş (maliyet + komisyon)
+            cash = holdings.setdefault(
+                "CASH",
+                {
+                    "asset_symbol": "CASH",
+                    "quantity": 0.0,
+                    "type": "cash",
+                    "total_cost": 0.0,
+                    "average_cost": 0.0,
+                },
+            )
+            cash["quantity"] -= cost_basis
 
         elif tx_type == "SELL":
             if sym in holdings:
-                holdings[sym]["quantity"] = max(0.0, holdings[sym]["quantity"] - quantity)
-                holdings[sym]["total_cost"] = (
-                    holdings[sym]["quantity"] * holdings[sym]["average_cost"]
+                h = holdings[sym]
+                avg_cost = h["average_cost"]
+                # Pozisyonu azalt
+                h["quantity"] = max(0.0, h["quantity"] - quantity)
+                h["total_cost"] = h["quantity"] * avg_cost
+                # SELL nakit akışı: CASH kovasına ekle (hasılat - komisyon)
+                proceeds = quantity * price - fee
+                cash = holdings.setdefault(
+                    "CASH",
+                    {
+                        "asset_symbol": "CASH",
+                        "quantity": 0.0,
+                        "type": "cash",
+                        "total_cost": 0.0,
+                        "average_cost": 0.0,
+                    },
                 )
+                cash["quantity"] += proceeds
+                # Gerçekleşmiş K/Z hesapla
+                realized_proceeds += proceeds
+                realized_cost = quantity * avg_cost
+                realized_pnl += proceeds - realized_cost
 
         elif tx_type in ("DIVIDEND", "CASH_IN"):
-            # Nakit girişleri sembolden bağımsız tek CASH kovasında toplanır;
-            # temettü tutarı hisse adedine eklenmez (review #5)
+            # Nakit girişleri tek CASH kovasında toplanır
             cash = holdings.setdefault(
                 "CASH",
                 {
@@ -141,11 +178,17 @@ def _build_holdings_from_transactions(
             )
             cash["quantity"] = max(0.0, cash["quantity"] - quantity)
 
-    return holdings
+    return holdings, realized_proceeds, realized_pnl
 
 
 def _get_holdings_at_date(user_id: str, as_of: date) -> dict[str, AssetHolding]:
-    """Belirtilen tarihteki holdings'leri PB transactions collection'undan hesapla."""
+    """Belirtilen tarihteki holdings'leri PB transactions collection'undan hesapla.
+
+    Sadece as_of tarihi ve öncesindeki işlemleri dahil eder.
+    PB timestamp formatı: YYYY-MM-DD 00:00:00.000Z (gün başı).
+    as_of gününü dahil etmek için < (as_of + 1 gün) 00:00:00.000Z kullanılır (exclusive upper bound).
+    """
+    # as_of günü sonunu kapsayan exclusive upper bound
     as_of_end = as_of + timedelta(days=1)
     as_of_str = as_of_end.isoformat() + " 00:00:00.000Z"
 
@@ -154,7 +197,7 @@ def _get_holdings_at_date(user_id: str, as_of: date) -> dict[str, AssetHolding]:
     filter_expr = ensure_user_filter(
         pb_filter(
             [
-                pb_compare("timestamp", "<=", as_of_str),
+                pb_compare("timestamp", "<", as_of_str),  # exclusive upper bound
                 pb_eq("voided", False),
             ]
         ),
@@ -167,14 +210,14 @@ def _get_holdings_at_date(user_id: str, as_of: date) -> dict[str, AssetHolding]:
         )
     except Exception as exc:
         logger.warning("Transactions okunurken hata (filtre: %s): %s", filter_expr, exc)
-        # Eğer datetime formatı uyuşmazsa yedek sorgu
+        # Fallback: tüm işlemleri çek, Python'da filtrele
         records = transactions.get_full_list(
             query_params={
                 "filter": ensure_user_filter(pb_eq("voided", False), user_id),
                 "sort": "timestamp",
             }
         )
-        # Python tarafında tarih filtresi uygula
+        # Python tarafında kesin tarih filtresi
         filtered = []
         for r in records:
             ts_str = str(getattr(r, "timestamp", ""))
@@ -188,7 +231,8 @@ def _get_holdings_at_date(user_id: str, as_of: date) -> dict[str, AssetHolding]:
                 pass
         records = filtered
 
-    return _build_holdings_from_transactions(records)
+    holdings, _, _ = _build_holdings_from_transactions(records)
+    return holdings
 
 
 # ---------------------------------------------------------------------------
@@ -210,23 +254,24 @@ def get_portfolio_snapshot(
 
     if price_fn is None:
         mgr = AssetManager()
-        price_fn = lambda sym, atype, _currency: mgr.get_price(sym, atype, base_currency)
+        price_fn = lambda sym, atype, _dt: mgr.get_price(sym, atype, base_currency)
     from typing import no_type_check
 
-    # Wrap price_fn to always accept 3 args (sym, atype, currency)
+    # Wrap price_fn to always accept 3 args (sym, atype, date)
     @no_type_check
     def _normalize_price_fn(
         fn: Callable[[str, str], float | None]
+        | Callable[[str, str, date], float | None]
         | Callable[[str, str, Literal["USD", "TRY"]], float | None]
         | None,
-    ) -> Callable[[str, str, Literal["USD", "TRY"]], float | None] | None:
+    ) -> Callable[[str, str, date | Literal["USD", "TRY"]], float | None] | None:
         import inspect
 
         sig = inspect.signature(fn)
         params = list(sig.parameters.values())
         if len(params) == 2:
-            # 2-arg function (sym, atype) -> wrap to add currency
-            return lambda sym, atype, currency: fn(sym, atype)
+            # 2-arg function (sym, atype) -> wrap to add date (unused for default mgr)
+            return lambda sym, atype, dt: fn(sym, atype)
         return fn
 
     price_fn = _normalize_price_fn(price_fn)
@@ -234,13 +279,14 @@ def get_portfolio_snapshot(
     # cash_received yalnız DIVIDEND girişlerinin toplamıdır; CASH_IN nakit kovasına girer ama
     # temettü sayılmaz (review #4/#5)
     client = get_client()
-    as_of_div = (as_of + timedelta(days=1)).isoformat() + " 00:00:00.000Z"
+    as_of_end = as_of + timedelta(days=1)
+    as_of_str = as_of_end.isoformat() + " 00:00:00.000Z"
     div_filter = ensure_user_filter(
         pb_filter(
             [
                 pb_eq("type", "DIVIDEND"),
                 pb_eq("voided", False),
-                pb_compare("timestamp", "<=", as_of_div),
+                pb_compare("timestamp", "<", as_of_str),
             ]
         ),
         user_id,
@@ -250,15 +296,32 @@ def get_portfolio_snapshot(
     )
     cash_received = float(sum(_tx_get(r, "quantity", 0) or 0 for r in dividend_records))
 
-    # price_fn adapter: 3-arg includes base_currency for fx conversion
-    def price_fn_3arg(sym: str, atype: str, _dt: date) -> Optional[float]:
-        return price_fn(sym, atype, base_currency)
+    # Gerçekleşmiş K/Z hesapla (as_of'e kadar olan işlemler için)
+    tx_filter = ensure_user_filter(
+        pb_filter(
+            [
+                pb_eq("voided", False),
+                pb_compare("timestamp", "<", as_of_str),
+            ]
+        ),
+        user_id,
+    )
+    tx_records = client.collection("transactions").get_full_list(
+        query_params={"filter": tx_filter, "sort": "timestamp"}
+    )
+    _, realized_proceeds, realized_pnl = _build_holdings_from_transactions(tx_records)
+
+    # price_fn adapter: pass date through (already normalized to 3-arg sym, atype, date)
+    def price_fn_3arg(sym: str, atype: str, dt: date) -> Optional[float]:
+        return price_fn(sym, atype, dt)  # type: ignore[arg-type]
 
     return _snapshot_from_holdings(
         holdings=holdings,
         cash_received=cash_received,
         as_of=as_of,
         price_fn=price_fn_3arg,
+        realized_proceeds=realized_proceeds,
+        realized_pnl=realized_pnl,
     )
 
 
@@ -367,6 +430,15 @@ def add_transaction(
                         f"Yetersiz bakiye: nakit={balance}, çekilmek istenen={quantity}"
                     )
 
+        # Timeline validation for retroactive transactions (SELL/CASH_OUT)
+        # If transaction date is in the past, verify it doesn't cause negative stock/cash
+        # on any subsequent date
+        today = utc_today()
+        if timestamp < today and tx_type_upper in ("SELL", "CASH_OUT"):
+            _validate_timeline(
+                user_id, timestamp, asset_symbol_upper, tx_type_upper, quantity, price, fee
+            )
+
         # ISO format tarih
         ts_str = f"{timestamp.isoformat()} 00:00:00.000Z"
 
@@ -393,6 +465,74 @@ def add_transaction(
             "timestamp": ts_str,
             "voided": False,
         }
+
+
+def _validate_timeline(
+    user_id: str,
+    tx_date: date,
+    asset_symbol: str,
+    tx_type: str,
+    quantity: float,
+    price: float,
+    fee: float,
+) -> None:
+    """Retroaktif işlem sonrası TÜM tarihler için stok ve nakit >= 0 kontrolü.
+
+    Args:
+        user_id: Kullanıcı ID
+        tx_date: İşlem tarihi
+        asset_symbol: Varlık sembolü
+        tx_type: İşlem tipi (SELL/CASH_OUT)
+        quantity: Miktar
+        price: Fiyat
+        fee: Komisyon
+
+    Raises:
+        InsufficientBalanceError: Eğer herhangi bir tarihte negatif stok/nakit oluşuyorsa
+    """
+    # Mevcut tüm işlemleri çek
+    client = get_client()
+    transactions = client.collection("transactions")
+    filter_expr = ensure_user_filter(pb_eq("voided", False), user_id)
+    all_records = transactions.get_full_list(
+        query_params={"filter": filter_expr, "sort": "timestamp"}
+    )
+
+    # Yeni işlemi simüle et
+    simulated_tx = {
+        "asset_symbol": asset_symbol,
+        "type": tx_type,
+        "quantity": quantity,
+        "price": price,
+        "fee": fee,
+        "timestamp": f"{tx_date.isoformat()} 00:00:00.000Z",
+        "voided": False,
+    }
+
+    # Tüm işlemleri (yeni dahil) tarihe göre sırala
+    all_txs = [*list(all_records), simulated_tx]
+    all_txs.sort(key=lambda x: str(_tx_get(x, "timestamp", "")))
+
+    # İlerletici hesapla ve her tarihte stok/nakit >= 0 kontrol et
+    holdings: dict[str, AssetHolding] = {}
+    for tx in all_txs:
+        _apply_transaction(holdings, tx)
+
+        # Stok kontrolü (CASH hariç)
+        for sym, h in holdings.items():
+            if sym != "CASH" and h["quantity"] < -1e-9:  # float hassasiyeti için küçük tolerans
+                raise InsufficientBalanceError(
+                    f"Zaman çizelgesi ihlali: {sym} negatif stok ({h['quantity']:.6f}) "
+                    f"işlem sonrası {_tx_get(tx, 'timestamp', '')[:10]}"
+                )
+
+        # Nakit kontrolü
+        cash_qty = holdings.get("CASH", {}).get("quantity", 0.0)
+        if cash_qty < -1e-9:
+            raise InsufficientBalanceError(
+                f"Zaman çizelgesi ihlali: negatif nakit ({cash_qty:.2f}) "
+                f"işlem sonrası {_tx_get(tx, 'timestamp', '')[:10]}"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -455,20 +595,88 @@ def void_transaction(
     user_id: str,
     transaction_id: str,
 ) -> dict:
-    """İşlem kaydını voided yap (soft delete)."""
-    try:
-        admin_update("transactions", transaction_id, {"voided": True}, user_id)
-    except Exception as e:
-        from pocketbase.errors import ClientResponseError
+    """İşlem kaydını voided yap (soft delete).
 
-        if isinstance(e, ClientResponseError):
-            if e.status == 404:
+    - Zaten void edilmiş işlem tekrar void -> 409 (idempotent değil, hata dön)
+    - Void sonrası negatif stok/nakit oluşuyorsa 409
+    """
+    with _get_user_lock(user_id):
+        # Önce işlemi oku - var mı, zaten void mu?
+        client = get_client()
+        try:
+            record = client.collection("transactions").get_one(transaction_id)
+        except Exception as e:
+            from pocketbase.errors import ClientResponseError
+
+            if isinstance(e, ClientResponseError) and e.status == 404:
                 raise NotFoundError(f"İşlem bulunamadı: {transaction_id}") from e
-            if e.status == 403:
-                raise ForbiddenError("Bu işlemi iptal etme yetkiniz yok") from e
-        raise
+            raise
 
-    return {"status": "voided", "transaction_id": transaction_id}
+        # Sahiplik kontrolü
+        if getattr(record, "user", None) != user_id:
+            raise ForbiddenError("Bu işlemi iptal etme yetkiniz yok")
+
+        # Zaten void edilmiş mi?
+        if getattr(record, "voided", False):
+            raise InsufficientBalanceError(f"İşlem zaten iptal edilmiş: {transaction_id}")
+
+        # Void et
+        try:
+            admin_update("transactions", transaction_id, {"voided": True}, user_id)
+        except Exception as e:
+            from pocketbase.errors import ClientResponseError
+
+            if isinstance(e, ClientResponseError):
+                if e.status == 404:
+                    raise NotFoundError(f"İşlem bulunamadı: {transaction_id}") from e
+                if e.status == 403:
+                    raise ForbiddenError("Bu işlemi iptal etme yetkiniz yok") from e
+            raise
+
+        # Cascade validation: void sonrası TÜM tarihler için stok/nakit >= 0 kontrol et
+        _validate_post_void_timeline(user_id, transaction_id)
+
+        return {"status": "voided", "transaction_id": transaction_id}
+
+
+def _validate_post_void_timeline(user_id: str, voided_tx_id: str) -> None:
+    """Void sonrası TÜM tarihler için stok ve nakit >= 0 kontrolü.
+
+    Args:
+        user_id: Kullanıcı ID
+        voided_tx_id: Void edilen işlem ID
+
+    Raises:
+        InsufficientBalanceError: Eğer herhangi bir tarihte negatif stok/nakit oluşuyorsa
+    """
+    # Mevcut tüm işlemleri çek (voided=true olanlar da dahil - çünkü yeni void edildi)
+    client = get_client()
+    transactions = client.collection("transactions")
+    filter_expr = ensure_user_filter(pb_eq("voided", False), user_id)
+    all_records = transactions.get_full_list(
+        query_params={"filter": filter_expr, "sort": "timestamp"}
+    )
+
+    # İlerletici hesapla ve her tarihte stok/nakit >= 0 kontrol et
+    holdings: dict[str, AssetHolding] = {}
+    for tx in all_records:
+        _apply_transaction(holdings, tx)
+
+        # Stok kontrolü (CASH hariç)
+        for sym, h in holdings.items():
+            if sym != "CASH" and h["quantity"] < -1e-9:
+                raise InsufficientBalanceError(
+                    f"Void sonrası negatif stok: {sym} ({h['quantity']:.6f}) "
+                    f"işlem {_tx_get(tx, 'timestamp', '')[:10]}"
+                )
+
+        # Nakit kontrolü
+        cash_qty = holdings.get("CASH", {}).get("quantity", 0.0)
+        if cash_qty < -1e-9:
+            raise InsufficientBalanceError(
+                f"Void sonrası negatif nakit: {cash_qty:.2f} "
+                f"işlem {_tx_get(tx, 'timestamp', '')[:10]}"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -483,6 +691,8 @@ def _snapshot_from_holdings(
     price_fn: Callable[[str, str, date], Optional[float]],
     missing_prices: list[str] | None = None,
     base_currency: str = "USD",
+    realized_proceeds: float = 0.0,
+    realized_pnl: float = 0.0,
 ) -> PortfolioSnapshot:
     """Holdings dict'inden PortfolioSnapshot üretir (tekil ve toplu için ortak)."""
     total_value = 0.0
@@ -534,6 +744,8 @@ def _snapshot_from_holdings(
         "total_value": total_value,
         "total_cost": total_cost,
         "cash_received": cash_received,
+        "realized_proceeds": realized_proceeds,
+        "realized_pnl": realized_pnl,
         "pnl": pnl,
         "pnl_pct": pnl_pct,
     }
@@ -550,7 +762,7 @@ def _fetch_transactions_and_dividends(
         pb_filter(
             [
                 pb_eq("voided", False),
-                pb_compare("timestamp", "<=", end_str),
+                pb_compare("timestamp", "<", end_str),
             ]
         ),
         user_id,
@@ -563,9 +775,7 @@ def _fetch_transactions_and_dividends(
     for r in records:
         ts_str = str(getattr(r, "timestamp", ""))
         try:
-            ts_date = date.fromisoformat(
-                ts_str.split("T", maxsplit=1)[0].split(" ", maxsplit=1)[0]
-            ) - timedelta(days=1)
+            ts_date = date.fromisoformat(ts_str.split("T", maxsplit=1)[0].split(" ", maxsplit=1)[0])
             txs_by_date[ts_date].append(r)
         except Exception:
             pass
@@ -575,7 +785,7 @@ def _fetch_transactions_and_dividends(
             [
                 pb_eq("type", "DIVIDEND"),
                 pb_eq("voided", False),
-                pb_compare("timestamp", "<=", end_str),
+                pb_compare("timestamp", "<", end_str),
             ]
         ),
         user_id,
@@ -587,9 +797,7 @@ def _fetch_transactions_and_dividends(
     for r in div_records:
         ts_str = str(getattr(r, "timestamp", ""))
         try:
-            ts_date = date.fromisoformat(
-                ts_str.split("T", maxsplit=1)[0].split(" ", maxsplit=1)[0]
-            ) - timedelta(days=1)
+            ts_date = date.fromisoformat(ts_str.split("T", maxsplit=1)[0].split(" ", maxsplit=1)[0])
             div_by_date[ts_date].append(r)
         except Exception:
             pass
@@ -615,7 +823,7 @@ def _build_price_fn(
     from services.price_service import get_prices_bulk
 
     all_symbols: set[str] = set()
-    temp_holdings = _build_holdings_from_transactions(records)
+    temp_holdings, _, _ = _build_holdings_from_transactions(records)
     for sym, h in temp_holdings.items():
         if h.get("type") != "cash":
             all_symbols.add(sym)
@@ -654,6 +862,8 @@ def _compute_snapshots_incremental(
     results: dict[date, PortfolioSnapshot] = {}
     current_holdings: dict[str, AssetHolding] = {}
     missing_prices: list[str] = []
+    cum_realized_proceeds = 0.0
+    cum_realized_pnl = 0.0
 
     tx_dates_sorted = sorted(txs_by_date.keys())
     tx_idx = 0
@@ -663,6 +873,19 @@ def _compute_snapshots_incremental(
             tx_date = tx_dates_sorted[tx_idx]
             for tx in txs_by_date[tx_date]:
                 _apply_transaction(current_holdings, tx)
+                # Gerçekleşmiş K/Z'yi SELL işlemlerinde biriktir
+                sym = str(_tx_get(tx, "asset_symbol", "")).upper()
+                tx_type = str(_tx_get(tx, "type", "")).upper()
+                if tx_type == "SELL":
+                    quantity = float(_tx_get(tx, "quantity", 0) or 0)
+                    price = float(_tx_get(tx, "price", 0) or 0)
+                    fee = float(_tx_get(tx, "fee", 0) or 0)
+                    if sym in current_holdings:
+                        avg_cost = current_holdings[sym].get("average_cost", 0.0)
+                        proceeds = quantity * price - fee
+                        realized_cost = quantity * avg_cost
+                        cum_realized_proceeds += proceeds
+                        cum_realized_pnl += proceeds - realized_cost
             tx_idx += 1
 
         cum_cash = sum(cash_received_by_date[d] for d in cash_received_by_date if d <= target_date)
@@ -679,6 +902,8 @@ def _compute_snapshots_incremental(
             price_fn=price_fn,
             missing_prices=missing_prices,
             base_currency=base_currency,
+            realized_proceeds=cum_realized_proceeds,
+            realized_pnl=cum_realized_pnl,
         )
 
     return results

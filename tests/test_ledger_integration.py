@@ -113,7 +113,10 @@ def test_dividend_cash_received_in_snapshot(api_client, pb_clean, auth_headers) 
 def test_dividend_on_held_symbol_credits_cash_not_shares(
     api_client, pb_clean, auth_headers
 ) -> None:
-    """Satılan sembole gelen temettü hisse adedini ŞİŞİRMEMELİ (review #5)."""
+    """Satılan sembole gelen temettü hisse adedini ŞİŞİRMEMELİ (review #5).
+
+    cash_received sadece temettü geliridir. realized_proceeds/realized_pnl sadece SELL işlemlerini yansıtır.
+    """
     headers = auth_headers
     api_client.post(
         "/api/transactions",
@@ -131,8 +134,12 @@ def test_dividend_on_held_symbol_credits_cash_not_shares(
     thyao = next(h for h in snap["holdings"] if h["asset_symbol"] == "THYAO.IS")
     assert thyao["quantity"] == 100.0, "temettü hisse sayısına eklenmemeli"
     assert snap["cash_received"] == 250.0
+    # DIVIDEND realized_proceeds/pnl'e dahil edilmez (sadece SELL)
+    assert snap["realized_proceeds"] == pytest.approx(0.0)
+    assert snap["realized_pnl"] == pytest.approx(0.0)
+    # CASH holding negatif olduğu için snapshot holdings'da görünmez (qty <= 0 filtre)
     cash = [h for h in snap["holdings"] if h["type"] == "cash"]
-    assert sum(h["quantity"] for h in cash) == 250.0
+    assert sum(h["quantity"] for h in cash) == 0.0
 
 
 @pytest.mark.pb
