@@ -4,11 +4,19 @@ Transactions Router – /api/transactions/*
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pocketbase import PocketBase
 
 from api.dependencies import csrf_protect, get_current_user, get_pb_admin, get_pb_user
-from api.schemas import CurrentUser, TransactionCreateRequest
+from api.schemas import (
+    PB_ID_PATTERN,
+    SYMBOL_PATTERN,
+    CurrentUser,
+    TransactionCreateRequest,
+    TxType,
+)
 
 router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 
@@ -16,14 +24,14 @@ router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 @router.get("")
 def list_transactions(
     limit: int = Query(100, ge=1, le=500),
-    asset_symbol: str | None = Query(None),
-    tx_type: str | None = Query(None),
-    start_date: str | None = Query(None),
-    end_date: str | None = Query(None),
+    asset_symbol: str | None = Query(None, pattern=SYMBOL_PATTERN),
+    tx_type: TxType | None = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Kullanıcının işlem listesi (filtrelenmiş)."""
+    """Kullanıcının işlem listesi (v8 P6: tipli filtreler — bozuk tarih/geçersiz tip 422)."""
     from services.ledger_service import get_transactions as srv_get_transactions
 
     transactions = srv_get_transactions(
@@ -31,8 +39,8 @@ def list_transactions(
         limit=limit,
         asset_symbol=asset_symbol,
         tx_type=tx_type,
-        start_date=start_date,
-        end_date=end_date,
+        start_date=start_date.isoformat() if start_date else None,
+        end_date=end_date.isoformat() if end_date else None,
     )
     return transactions
 
@@ -60,7 +68,7 @@ def create_transaction(
 
 @router.get("/{transaction_id}")
 def get_transaction(
-    transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
+    transaction_id: str = Path(pattern=PB_ID_PATTERN),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -78,7 +86,7 @@ def get_transaction(
     "/{transaction_id}", status_code=status.HTTP_200_OK, dependencies=[Depends(csrf_protect)]
 )
 def void_transaction(
-    transaction_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
+    transaction_id: str = Path(pattern=PB_ID_PATTERN),
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):

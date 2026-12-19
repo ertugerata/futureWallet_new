@@ -4,7 +4,7 @@
 > **Temel İlke (Prompt 0):** Yalnızca gerçek PocketBase entegrasyon testinden geçen maddeler `[x]` yapılabilir.
 > **Doğrulama kanıtı:** `pytest tests` → **159/159 geçti** (tek oturum, gerçek PB sunucusu ile; v4 hardening testleri dahil); `ruff check .` ve `ruff format --check .` **sıfır hata**; `mypy api services config.py web_app` (gevşek mod) hatasız; `python -c "import api.app"` başarılı. Sertleştirme regresyon testleri (`tests/test_hardening.py`) 10/10 yeşil.
 >
-> **v8 ilerlemesi (2026-12-19):** `FUTUREWALLET_DUZELTME_PROMPTLARI_v8.md` P1–P5 tamamlandı; doğrulama `pytest -q` → **172/172 geçti** (gerçek PB; `tests/test_v8_p5_decision_ai.py` 13 test + v5 boş testinin gerçek hâli dahil), `ruff check .` + `ruff format --check .` + `mypy` sıfır hata. P6–P8 açık.
+> **v8 ilerlemesi (2026-12-19):** `FUTUREWALLET_DUZELTME_PROMPTLARI_v8.md` P1–P6 tamamlandı; doğrulama `pytest -q` → **192/192 geçti** (gerçek PB; `tests/test_v8_p5_decision_ai.py` 13 test, `tests/test_v8_p6_input_validation.py` 20 test + v5 boş testinin gerçek hâli dahil), `ruff check .` + `ruff format --check .` + `mypy` sıfır hata. P7–P8 açık.
 
 ---
 

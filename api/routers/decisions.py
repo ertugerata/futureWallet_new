@@ -4,6 +4,8 @@ Decisions Router – /api/decisions/*
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pocketbase import PocketBase
 
@@ -15,11 +17,14 @@ from api.dependencies import (
     get_pb_user,
 )
 from api.schemas import (
+    PB_ID_PATTERN,
+    SYMBOL_PATTERN,
     CurrentUser,
     DecisionCloseRequest,
     DecisionCreateRequest,
     DecisionRetrospectiveRequest,
     DecisionUpdateRequest,
+    Sentiment,
 )
 
 router = APIRouter(prefix="/api/decisions", tags=["decisions"])
@@ -53,8 +58,8 @@ def create_decision(
 def list_decisions(
     status: str | None = Query(None, pattern="^(OPEN|EXPIRED|REVIEWED|CLOSED)$"),
     limit: int = Query(100, ge=1, le=500),
-    asset_symbol: str | None = Query(None),
-    sentiment: str | None = Query(None),
+    asset_symbol: str | None = Query(None, pattern=SYMBOL_PATTERN),
+    sentiment: Sentiment | None = Query(None),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -91,7 +96,7 @@ def get_decision_stats(
 
 @router.get("/{decision_id}")
 def get_decision(
-    decision_id: str = Path(pattern=r"^[a-z0-9]{15}$"),
+    decision_id: str = Path(pattern=PB_ID_PATTERN),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -106,7 +111,7 @@ def get_decision(
 
 @router.put("/{decision_id}", dependencies=[Depends(csrf_protect)])
 def update_decision(
-    decision_id: str,
+    decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     body: DecisionUpdateRequest,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
@@ -127,7 +132,7 @@ def update_decision(
 
 @router.delete("/{decision_id}", dependencies=[Depends(csrf_protect)])
 def delete_decision(
-    decision_id: str,
+    decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -143,7 +148,7 @@ def delete_decision(
 
 @router.post("/{decision_id}/close", dependencies=[Depends(csrf_protect)])
 def close_decision(
-    decision_id: str,
+    decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     body: DecisionCloseRequest | None = None,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
@@ -161,7 +166,7 @@ def close_decision(
 
 @router.get("/{decision_id}/target-check")
 def check_decision_target(
-    decision_id: str,
+    decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -179,7 +184,7 @@ def check_decision_target(
 
 @router.post("/{decision_id}/evaluate", dependencies=[Depends(csrf_protect)])
 def evaluate_decision(
-    decision_id: str,
+    decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -200,7 +205,7 @@ def evaluate_decision(
     dependencies=[Depends(csrf_protect), Depends(check_retrospective_rate_limit_dependency)],
 )
 def generate_retrospective(
-    decision_id: str,
+    decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     body: DecisionRetrospectiveRequest | None = None,
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),

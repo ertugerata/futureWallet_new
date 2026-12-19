@@ -4,7 +4,10 @@ Simulation Router – /api/simulation/* and /api/counterfactual/*
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+import re
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pocketbase import PocketBase
 
 from api.dependencies import (
@@ -16,6 +19,9 @@ from api.dependencies import (
     get_pb_user,
 )
 from api.schemas import (
+    PB_ID_PATTERN,
+    SYMBOL_PATTERN,
+    Currency,
     CurrentUser,
     NarrativeRequest,
     ShadowPositionCreateRequest,
@@ -25,6 +31,32 @@ from api.schemas import (
 router = APIRouter(prefix="/api/simulation", tags=["simulation"])
 
 
+def _parse_asset_list(assets: str) -> list[dict[str, str | float]]:
+    """Virgülle ayrılmış sembolleri doğrula (v8 P6): ortak regex, tekrar atma, en çok 15."""
+    from services.asset_types import _guess_asset_type
+
+    out: list[dict[str, str | float]] = []
+    invalid: list[str] = []
+    seen: set[str] = set()
+    for sym in assets.split(","):
+        sym = sym.strip().upper()
+        if not sym or sym in seen:
+            continue
+        if not re.match(SYMBOL_PATTERN, sym):
+            invalid.append(sym[:20])
+            continue
+        if len(out) >= 15:
+            raise HTTPException(422, "En fazla 15 varlık belirtebilirsiniz.")
+        seen.add(sym)
+        out.append({"symbol": sym, "type": _guess_asset_type(sym), "amount": 1.0})
+
+    if invalid:
+        raise HTTPException(422, f"Geçersiz sembol: {', '.join(invalid)}")
+    if not out:
+        raise HTTPException(422, "En az bir geçerli sembol gerekli.")
+    return out
+
+
 @router.get("/monte-carlo", dependencies=[Depends(check_simulation_rate_limit_dependency)])
 def monte_carlo(
     assets: str = Query(..., description="Virgülle ayrılmış semboller (örn: BTC,ETH,GC=F)"),
@@ -32,24 +64,14 @@ def monte_carlo(
     simulations: int = Query(10000, ge=100, le=20000, description="Patika sayısı"),
     percentiles: str = Query("5,50,95", description="Percentiller (örn: 5,50,95)"),
     seed: int | None = Query(None, description="RNG seed"),
-    base_currency: str = Query("USD", pattern="^(USD|TRY)$", description="Sonuç para birimi"),
+    base_currency: Currency = Query("USD", description="Sonuç para birimi"),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Monte Carlo simülasyonu: portfolio gelecek değer dağılımları."""
     from services.simulation_service import monte_carlo_simulation
 
-    asset_list: list[dict[str, str | float]] = []
-    for sym in assets.split(","):
-        sym = sym.strip().upper()
-        if not sym:
-            continue
-        if len(asset_list) >= 15:
-            raise HTTPException(422, "En fazla 15 varlık belirtebilirsiniz.")
-        from services.asset_types import _guess_asset_type
-
-        atype = _guess_asset_type(sym)
-        asset_list.append({"symbol": sym, "type": atype, "amount": 1.0})
+    asset_list = _parse_asset_list(assets)
 
     try:
         pct_list = [int(p.strip()) for p in percentiles.split(",") if p.strip()]
@@ -175,7 +197,9 @@ async def create_shadow_position(
 
 @counterfactual_router.get("/shadow-positions")
 async def list_shadow_positions(
-    decision_id: str | None = Query(None, description="Filtrelenecek karar ID"),
+    decision_id: str | None = Query(
+        None, pattern=PB_ID_PATTERN, description="Filtrelenecek karar ID"
+    ),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -188,7 +212,7 @@ async def list_shadow_positions(
 
 @counterfactual_router.get("")
 async def counterfactual_compare(
-    decision_id: str = Query(..., pattern=r"^[a-z0-9]{15}$", description="Kıyaslanacak karar ID"),
+    decision_id: str = Query(..., pattern=PB_ID_PATTERN, description="Kıyaslanacak karar ID"),
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
@@ -204,7 +228,7 @@ async def counterfactual_compare(
 
 @counterfactual_router.delete("/shadow-positions/{shadow_id}", dependencies=[Depends(csrf_protect)])
 async def delete_shadow_position(
-    shadow_id: str,
+    shadow_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):

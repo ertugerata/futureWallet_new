@@ -11,6 +11,18 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+# ---------------------------------------------------------------------------
+# v8 P6 — ortak girdi doğrulama sabitleri ve tipleri (tek kaynak)
+# ---------------------------------------------------------------------------
+
+SYMBOL_PATTERN = r"^[A-Z0-9.=^\-/]{1,20}$"
+PB_ID_PATTERN = r"^[a-z0-9]{15}$"
+
+Currency = Literal["USD", "TRY"]
+Step = Literal["daily", "weekly", "monthly"]
+TxType = Literal["BUY", "SELL", "DIVIDEND", "CASH_IN", "CASH_OUT"]
+Sentiment = Literal["FOMO", "PANIC", "STRATEGIC", "DIVIDEND", "OPPORTUNITY"]
+
 
 class CurrentUser(BaseModel):
     """Doğrulanmış PB kullanıcısı."""
@@ -36,17 +48,11 @@ class LoginRequest(BaseModel):
 
 class TransactionCreateRequest(BaseModel):
     asset_symbol: str = Field(
-        pattern=r"^[A-Z0-9.=^\-/]{1,20}$",
+        pattern=SYMBOL_PATTERN,
         max_length=20,
         description="Varlık sembolü",
     )
-    tx_type: Literal[
-        "BUY",
-        "SELL",
-        "DIVIDEND",
-        "CASH_IN",
-        "CASH_OUT",
-    ]
+    tx_type: TxType
     quantity: float = Field(gt=0, le=1e12, allow_inf_nan=False, description="İşlem miktarı")
     price: float = Field(ge=0, le=1e12, allow_inf_nan=False, description="Birim fiyat")
     fee: float = Field(ge=0, le=1e12, allow_inf_nan=False, default=0.0, description="İşlem ücreti")
@@ -69,18 +75,14 @@ class TransactionCreateRequest(BaseModel):
         return self
 
 
-class TransactionVoidRequest(BaseModel):
-    transaction_id: str = Field(description="İptal edilecek işlem ID")
-
-
 class DecisionCreateRequest(BaseModel):
     asset_symbol: str = Field(
-        pattern=r"^[A-Z0-9.=^\-/]{1,20}$",
+        pattern=SYMBOL_PATTERN,
         max_length=20,
         description="Varlık sembolü",
     )
     action: Literal["BUY", "SELL", "HOLD"]
-    sentiment: Literal["FOMO", "PANIC", "STRATEGIC", "DIVIDEND", "OPPORTUNITY"]
+    sentiment: Sentiment
     rationale: str | None = Field(
         None, min_length=1, max_length=5000, description="Karar gerekçesi"
     )
@@ -90,7 +92,7 @@ class DecisionCreateRequest(BaseModel):
     target_date: date | None = Field(None, description="Hedef vade")
     decision_date: date | None = Field(None, description="Karar tarihi (geçmiş olabilir)")
     transaction_id: str | None = Field(
-        None, pattern=r"^[a-z0-9]{15}$", description="İlgili işlem ID (opsiyonel)"
+        None, pattern=PB_ID_PATTERN, description="İlgili işlem ID (opsiyonel)"
     )
     track_shadow: bool = Field(False, description="Gölge portföy pozisyonu oluştur")
 
@@ -119,7 +121,7 @@ class DecisionUpdateRequest(BaseModel):
     """Sadece kullanıcı alanları güncellenebilir (rationale, sentiment, target_price, target_date)."""
 
     rationale: str | None = Field(None, min_length=1, max_length=5000)
-    sentiment: Literal["FOMO", "PANIC", "STRATEGIC", "DIVIDEND", "OPPORTUNITY"] | None = None
+    sentiment: Sentiment | None = None
     target_price: float | None = Field(None, ge=0)
     target_date: date | None = None
 
@@ -138,9 +140,9 @@ class DecisionRetrospectiveRequest(BaseModel):
 
 
 class ShadowPositionCreateRequest(BaseModel):
-    decision_id: str = Field(pattern=r"^[a-z0-9]{15}$", description="Kaynak karar ID")
+    decision_id: str = Field(pattern=PB_ID_PATTERN, description="Kaynak karar ID")
     asset_symbol: str = Field(
-        pattern=r"^[A-Z0-9.=^\-/]{1,20}$",
+        pattern=SYMBOL_PATTERN,
         max_length=20,
         description="Gölge pozisyon varlığı",
     )
@@ -186,7 +188,7 @@ class MonteCarloRequest(BaseModel):
     simulations: int = Field(10000, ge=100, le=20000, description="Patika sayısı")
     percentiles: str = Field("5,50,95", description="Percentiller (örn: 5,50,95)")
     seed: int | None = Field(None, description="RNG seed")
-    base_currency: Literal["USD", "TRY"] = Field("USD", description="Sonuç para birimi")
+    base_currency: Currency = Field("USD", description="Sonuç para birimi")
 
 
 class StressTestRequest(BaseModel):
@@ -198,7 +200,7 @@ class StressTestRequest(BaseModel):
     )
     days: int = Field(252, ge=1, le=756, description="Gün sayısı")
     n_simulations: int = Field(1000, ge=100, le=20000, description="Patika sayısı")
-    base_currency: Literal["USD", "TRY"] = Field("USD", description="Portföy değerinin para birimi")
+    base_currency: Currency = Field("USD", description="Portföy değerinin para birimi")
 
     @model_validator(mode="after")
     def _check_finite_portfolio_value(self) -> "StressTestRequest":
@@ -220,13 +222,13 @@ class NarrativeRequest(BaseModel):
 
 class SnapshotRequest(BaseModel):
     as_of: date | None = Field(None, description="Snapshot tarihi (boşsa bugün)")
-    base_currency: Literal["USD", "TRY"] = Field("USD", description="Sonuç para birimi")
+    base_currency: Currency = Field("USD", description="Sonuç para birimi")
 
 
 class TimeTravelRequest(BaseModel):
     t_start: date = Field(description="Başlangıç tarihi")
     t_target: date = Field(description="Hedef tarih")
-    base_currency: Literal["USD", "TRY"] = Field("USD", description="Sonuç para birimi")
+    base_currency: Currency = Field("USD", description="Sonuç para birimi")
 
 
 class RealValuationRequest(BaseModel):
@@ -272,23 +274,6 @@ class CounterfactualRequest(BaseModel):
     decision_id: str | None = Field(None, description="Filtrelenecek karar ID")
 
 
-class ValueSeriesRequest(BaseModel):
-    start_date: date = Field(description="Başlangıç tarihi")
-    end_date: date | None = Field(None, description="Bitiş tarihi (boşsa bugün)")
-    step: Literal["daily", "weekly", "monthly"] = "daily"
-    base_currency: Literal["USD", "TRY"] = "USD"
-
-
-class MacroRefreshRequest(BaseModel):
-    start: date | None = Field(None, description="Başlangıç tarihi (boşsa 1 yıl öncesi)")
-    end: date | None = Field(None, description="Bitiş tarihi (boşsa bugün)")
-    save_gold_usd: bool = True
-    save_gold_try_gram: bool = True
-    save_tr_cpi: bool = True
-    save_us_cpi: bool = True
-    save_housing_index: bool = True
-
-
 class HealthResponse(BaseModel):
     status: str
     pb: str
@@ -306,7 +291,6 @@ __all__ = [
     "ErrorResponse",
     "HealthResponse",
     "LoginRequest",
-    "MacroRefreshRequest",
     "MonteCarloRequest",
     "NarrativeRequest",
     "RealValuationRequest",
@@ -315,6 +299,4 @@ __all__ = [
     "StressTestRequest",
     "TimeTravelRequest",
     "TransactionCreateRequest",
-    "TransactionVoidRequest",
-    "ValueSeriesRequest",
 ]

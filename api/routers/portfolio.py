@@ -4,6 +4,7 @@ Portfolio Router – /api/portfolio/*
 
 from __future__ import annotations
 
+import calendar
 import math
 from datetime import date, timedelta
 from typing import Any
@@ -19,8 +20,10 @@ from api.dependencies import (
 )
 from api.schemas import (
     BenchmarkCompareRequest,
+    Currency,
     CurrentUser,
     RealValuationRequest,
+    Step,
     TimeTravelRequest,
 )
 
@@ -43,20 +46,17 @@ router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
 @router.get("/snapshot")
 def get_snapshot(
-    as_of: str | None = None,
-    base_currency: str = "USD",
+    as_of: date | None = None,
+    base_currency: Currency = "USD",
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Kullanıcının portföy snapshot'ı."""
-    from datetime import date
-
+    """Kullanıcının portföy snapshot'ı (v8 P6: tipli query — bozuk tarih 422)."""
     from services.ledger_service import get_portfolio_snapshot as srv_get_portfolio_snapshot
 
-    as_of_date = date.fromisoformat(as_of) if as_of else None
     result = srv_get_portfolio_snapshot(
         user_id=current_user.id,
-        as_of=as_of_date,
+        as_of=as_of,
         base_currency=base_currency,
     )
     return _sanitize_floats(result)
@@ -121,64 +121,56 @@ def benchmark_compare(
     return result
 
 
-def _validate_and_parse_dates(start_date: str, end_date: str | None) -> tuple[date, date]:
-    """Tarihleri doğrula ve parse et. Geçersizse HTTPException fırlatır."""
+def _validate_date_range(start_date: date, end_date: date | None) -> tuple[date, date]:
+    """FastAPI `date` query'lerinden sonra iş kuralı kontrolleri (v8 P6)."""
+    end = end_date or date.today()
+    if start_date.year < 1900:
+        raise HTTPException(status_code=422, detail="Başlangıç yılı 1900 veya sonra olmalı")
+    if start_date > end:
+        raise HTTPException(status_code=422, detail="start_date end_date'den büyük olamaz")
+    month_span = (end.year - start_date.year) * 12 + (end.month - start_date.month)
+    if month_span > 240:
+        raise HTTPException(status_code=422, detail="Aralık en fazla 20 yıl olabilir")
+    return start_date, end
 
-    # Fast year validation before parsing (reject extreme years quickly)
-    if len(start_date) >= 4:
-        try:
-            start_year = int(start_date[:4])
-            if start_year < 1900 or start_year > 2100:
-                raise HTTPException(status_code=422, detail="Yıl aralığı 1900-2100 olmalıdır")
-        except ValueError:
-            pass
 
-    if end_date and len(end_date) >= 4:
-        try:
-            end_year = int(end_date[:4])
-            if end_year < 1900 or end_year > 2100:
-                raise HTTPException(status_code=422, detail="Yıl aralığı 1900-2100 olmalıdır")
-        except ValueError:
-            pass
+def _shift_month(start: date, months: int) -> date:
+    """start'ın gün-ayını months ay ileri taşı; gün ay sonuna kırpılır (gerçek takvim ayı)."""
+    year = start.year + (start.month - 1 + months) // 12
+    month = (start.month - 1 + months) % 12 + 1
+    day = min(start.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
 
-    try:
-        start = date.fromisoformat(start_date)
-        end = date.fromisoformat(end_date) if end_date else date.today()
-    except ValueError:
+
+def _generate_dates(start: date, end: date, step: Step) -> list[date]:
+    """Tarih listesi — nokta sayısı DÖNGÜDEN ÖNCE aritmetikle hesaplanır (v8 P6)."""
+    span_days = (end - start).days
+    if step == "daily":
+        estimated_points = span_days + 1
+    elif step == "weekly":
+        estimated_points = span_days // 7 + 1
+    else:  # monthly: gerçek takvim ayı
+        estimated_points = (end.year - start.year) * 12 + (end.month - start.month) + 1
+
+    if estimated_points > 400:
         raise HTTPException(
-            status_code=422, detail="Geçersiz tarih formatı veya aralığı (yıl 1-9999)"
+            status_code=422,
+            detail=f"Maksimum 400 nokta izin verilir (hesaplanan: {estimated_points})",
         )
 
-    if start > end:
-        raise HTTPException(status_code=422, detail="start_date end_date'den büyük olamaz")
-
-    return start, end
-
-
-def _generate_dates(start: date, end: date, step: str) -> list[date]:
-    """Tarih aralığına göre tarih listesi oluştur."""
-
-    if step == "daily":
-        delta = timedelta(days=1)
-    elif step == "weekly":
-        delta = timedelta(weeks=1)
-    elif step == "monthly":
-        delta = timedelta(days=30)
+    if step == "monthly":
+        dates = [_shift_month(start, i) for i in range(estimated_points)]
     else:
-        raise HTTPException(status_code=422, detail="Geçersiz step")
+        delta = timedelta(days=1) if step == "daily" else timedelta(weeks=1)
+        dates = []
+        current = start
+        while current <= end:
+            dates.append(current)
+            current += delta
 
-    dates: list[date] = []
-    current = start
-    while current <= end:
-        dates.append(current)
-        current += delta
-
+    dates = [d for d in dates if d <= end]
     if not dates:
         raise HTTPException(status_code=422, detail="Tarih aralığı boş")
-
-    if len(dates) > 400:
-        raise HTTPException(status_code=422, detail="Maksimum 400 nokta izin verilir")
-
     return dates
 
 
@@ -213,18 +205,18 @@ def _detect_currency(base_currency: str, user_id: str, end: date) -> str:
 
 @router.get("/value-series", dependencies=[Depends(check_value_series_rate_limit_dependency)])
 def value_series(
-    start_date: str,
-    end_date: str | None = None,
-    step: str = "daily",
-    base_currency: str = "USD",
+    start_date: date,
+    end_date: date | None = None,
+    step: Step = "daily",
+    base_currency: Currency = "USD",
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Zaman serisi portföy değerleri (value series)."""
+    """Zaman serisi portföy değerleri (v8 P6: tipli query + aritmetik nokta sayısı)."""
 
     from services.ledger_service import get_portfolio_snapshots
 
-    start, end = _validate_and_parse_dates(start_date, end_date)
+    start, end = _validate_date_range(start_date, end_date)
     dates = _generate_dates(start, end, step)
     detected_currency = _detect_currency(base_currency, current_user.id, end)
 
