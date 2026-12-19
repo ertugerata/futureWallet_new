@@ -14,13 +14,6 @@ from web_app import templates
 router = APIRouter(prefix="/web", tags=["web"])
 
 
-def _get_pb_base(request: Request) -> str:
-    """PB base URL'ini request'ten veya config'ten alır."""
-    from config import pb_browser_url
-
-    return pb_browser_url()
-
-
 @router.get("/", response_class=HTMLResponse)
 async def dashboard(
     request: Request,
@@ -32,7 +25,6 @@ async def dashboard(
         "dashboard.html",
         {
             "request": request,
-            "pb_base": _get_pb_base(request),
         },
     )
 
@@ -51,7 +43,6 @@ async def login_page(
         "login.html",
         {
             "request": request,
-            "pb_base": _get_pb_base(request),
         },
     )
 
@@ -67,6 +58,5 @@ async def decision_form_page(
         "decision_form.html",
         {
             "request": request,
-            "pb_base": _get_pb_base(request),
         },
     )

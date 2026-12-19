@@ -7,14 +7,11 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pocketbase import PocketBase
 
 from api.dependencies import (
     check_retrospective_rate_limit_dependency,
     csrf_protect,
     get_current_user,
-    get_pb_admin,
-    get_pb_user,
 )
 from api.schemas import (
     PB_ID_PATTERN,
@@ -33,7 +30,6 @@ router = APIRouter(prefix="/api/decisions", tags=["decisions"])
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(csrf_protect)])
 def create_decision(
     body: DecisionCreateRequest,
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Yeni bir karar kaydı oluşturur."""
@@ -60,7 +56,6 @@ def list_decisions(
     limit: int = Query(100, ge=1, le=500),
     asset_symbol: str | None = Query(None, pattern=SYMBOL_PATTERN),
     sentiment: Sentiment | None = Query(None),
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Kullanıcının karar listesi (filtrelenmiş)."""
@@ -78,7 +73,6 @@ def list_decisions(
 
 @router.get("/stats")
 def get_decision_stats(
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Sentiment ve action bazında karar istatistikleri (ortalama getiri, hedef tutma oranı dahil)."""
@@ -97,7 +91,6 @@ def get_decision_stats(
 @router.get("/{decision_id}")
 def get_decision(
     decision_id: str = Path(pattern=PB_ID_PATTERN),
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Tek bir karar detayı."""
@@ -113,7 +106,6 @@ def get_decision(
 def update_decision(
     decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     body: DecisionUpdateRequest,
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Karar alanlarını günceller (sadece kullanıcı alanları)."""
@@ -133,7 +125,6 @@ def update_decision(
 @router.delete("/{decision_id}", dependencies=[Depends(csrf_protect)])
 def delete_decision(
     decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Kararı sil (bağlı gölge pozisyonlar cascade silinir)."""
@@ -150,7 +141,6 @@ def delete_decision(
 def close_decision(
     decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     body: DecisionCloseRequest | None = None,
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Kararı kapa: outcome_price/outcome_return_pct/target_hit hesapla, status=REVIEWED."""
@@ -167,7 +157,6 @@ def close_decision(
 @router.get("/{decision_id}/target-check")
 def check_decision_target(
     decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Kararın hedef fiyat / vade gerçekleşme durumunu kontrol eder."""
@@ -185,7 +174,6 @@ def check_decision_target(
 @router.post("/{decision_id}/evaluate", dependencies=[Depends(csrf_protect)])
 def evaluate_decision(
     decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Kararın sonucunu ölçer: outcome_price/outcome_return_pct/target_hit hesapla, status=REVIEWED."""
@@ -207,7 +195,6 @@ def evaluate_decision(
 def generate_retrospective(
     decision_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
     body: DecisionRetrospectiveRequest | None = None,
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Karar için AI post-mortem metni üretir."""

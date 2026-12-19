@@ -25,6 +25,7 @@ from services.pb import (
     admin_create,
     admin_update,
     ensure_user_filter,
+    get_admin_client,
     get_client,
     pb_compare,
     pb_eq,
@@ -467,6 +468,109 @@ def add_transaction(
         }
 
 
+def _apply_for_timeline(holdings: dict[str, AssetHolding], tx: Any) -> None:
+    """Zaman çizelgesi doğrulaması için İŞLEM aritmetiği (clamp'siz, nakit akışlı).
+
+    _apply_transaction'ın görüntü versiyonundan farkı: negatif pozisyon/nakite
+    izin verir — böylece retroaktif aşırı satış ve nakit açığı tespit edilir
+    (v8 P4-b/P8).
+    """
+    if _tx_get(tx, "voided", False):
+        return
+
+    sym = str(_tx_get(tx, "asset_symbol", "")).upper()
+    tx_type = str(_tx_get(tx, "type", "BUY")).upper()
+    quantity = float(_tx_get(tx, "quantity", 0) or 0)
+    price = float(_tx_get(tx, "price", 0) or 0)
+    fee = float(_tx_get(tx, "fee", 0) or 0)
+
+    def _cash() -> AssetHolding:
+        return holdings.setdefault(
+            "CASH",
+            {
+                "asset_symbol": "CASH",
+                "quantity": 0.0,
+                "type": "cash",
+                "total_cost": 0.0,
+                "average_cost": 0.0,
+            },
+        )
+
+    def _pos() -> AssetHolding:
+        if sym not in holdings:
+            holdings[sym] = {
+                "asset_symbol": sym,
+                "quantity": 0.0,
+                "type": _guess_asset_type(sym),
+                "average_cost": 0.0,
+                "total_cost": 0.0,
+            }
+        return holdings[sym]
+
+    if tx_type == "BUY":
+        h = _pos()
+        cost_basis = quantity * price + fee
+        h["quantity"] += quantity
+        h["total_cost"] += cost_basis
+        if h["quantity"] > 0:
+            h["average_cost"] = h["total_cost"] / h["quantity"]
+        _cash()["quantity"] -= cost_basis
+    elif tx_type == "SELL":
+        h = _pos()
+        h["quantity"] -= quantity
+        h["total_cost"] = max(0.0, h["quantity"]) * h["average_cost"]
+        _cash()["quantity"] += quantity * price - fee
+    elif tx_type in ("DIVIDEND", "CASH_IN"):
+        _cash()["quantity"] += quantity
+    elif tx_type == "CASH_OUT":
+        _cash()["quantity"] -= quantity
+
+
+def _timeline_states(tx_seq: list) -> dict[tuple[str, str], float]:
+    """İşlem dizisini replay et; her işlemden sonra (tarih, sembol) → miktar haritası.
+
+    Aynı (tarih, sembol) tekrar gelirse EN KÜÇÜK (dip) değer korunur.
+    """
+    holdings: dict[str, AssetHolding] = {}
+    low: dict[tuple[str, str], float] = {}
+    for tx in tx_seq:
+        _apply_for_timeline(holdings, tx)
+        day = str(_tx_get(tx, "timestamp", ""))[:10]
+        for sym, h in holdings.items():
+            key = (day, sym)
+            q = h["quantity"]
+            if key not in low or q < low[key]:
+                low[key] = q
+    return low
+
+
+def _check_timeline_regression(before_txs: list, after_txs: list, err_prefix: str) -> None:
+    """after'da, before'a kıyasla İLK DEFA negatif olan (tarih, sembol) varsa 409.
+
+    Önceden var olan negatif durum (ör. bütçesiz BUY'ın yarattığı açık) yeni
+    işlemin suçu değildir; sadece bu işlemle/bu void'le BOZULAN günler reddedilir
+    (v8 P4-2/P8).
+    """
+    before = _timeline_states(before_txs)
+    after = _timeline_states(after_txs)
+    eps = -1e-9
+    for (day, sym), qty in after.items():
+        if qty < eps and before.get((day, sym), 0.0) >= eps:
+            raise InsufficientBalanceError(
+                f"{err_prefix}: {sym} {day} tarihinde negatif ({qty:.6f})"
+            )
+
+
+def _open_txs(user_id: str) -> list:
+    client = get_client()
+    filter_expr = ensure_user_filter(pb_eq("voided", False), user_id)
+    return list(
+        client.collection("transactions").get_full_list(
+            query_params={"filter": filter_expr, "sort": "timestamp"}
+        )
+    )
+
+
 def _validate_timeline(
     user_id: str,
     tx_date: date,
@@ -476,29 +580,12 @@ def _validate_timeline(
     price: float,
     fee: float,
 ) -> None:
-    """Retroaktif işlem sonrası TÜM tarihler için stok ve nakit >= 0 kontrolü.
-
-    Args:
-        user_id: Kullanıcı ID
-        tx_date: İşlem tarihi
-        asset_symbol: Varlık sembolü
-        tx_type: İşlem tipi (SELL/CASH_OUT)
-        quantity: Miktar
-        price: Fiyat
-        fee: Komisyon
+    """Retroaktif SELL/CASH_OUT sonrası zaman çizelgesi bozuluyorsa 409.
 
     Raises:
-        InsufficientBalanceError: Eğer herhangi bir tarihte negatif stok/nakit oluşuyorsa
+        InsufficientBalanceError: yeni işlem herhangi bir tarihte ilk defa
+            negatif stok/nakit yaratıyorsa
     """
-    # Mevcut tüm işlemleri çek
-    client = get_client()
-    transactions = client.collection("transactions")
-    filter_expr = ensure_user_filter(pb_eq("voided", False), user_id)
-    all_records = transactions.get_full_list(
-        query_params={"filter": filter_expr, "sort": "timestamp"}
-    )
-
-    # Yeni işlemi simüle et
     simulated_tx = {
         "asset_symbol": asset_symbol,
         "type": tx_type,
@@ -508,31 +595,10 @@ def _validate_timeline(
         "timestamp": f"{tx_date.isoformat()} 00:00:00.000Z",
         "voided": False,
     }
-
-    # Tüm işlemleri (yeni dahil) tarihe göre sırala
-    all_txs = [*list(all_records), simulated_tx]
-    all_txs.sort(key=lambda x: str(_tx_get(x, "timestamp", "")))
-
-    # İlerletici hesapla ve her tarihte stok/nakit >= 0 kontrol et
-    holdings: dict[str, AssetHolding] = {}
-    for tx in all_txs:
-        _apply_transaction(holdings, tx)
-
-        # Stok kontrolü (CASH hariç)
-        for sym, h in holdings.items():
-            if sym != "CASH" and h["quantity"] < -1e-9:  # float hassasiyeti için küçük tolerans
-                raise InsufficientBalanceError(
-                    f"Zaman çizelgesi ihlali: {sym} negatif stok ({h['quantity']:.6f}) "
-                    f"işlem sonrası {_tx_get(tx, 'timestamp', '')[:10]}"
-                )
-
-        # Nakit kontrolü
-        cash_qty = holdings.get("CASH", {}).get("quantity", 0.0)
-        if cash_qty < -1e-9:
-            raise InsufficientBalanceError(
-                f"Zaman çizelgesi ihlali: negatif nakit ({cash_qty:.2f}) "
-                f"işlem sonrası {_tx_get(tx, 'timestamp', '')[:10]}"
-            )
+    open_txs = _open_txs(user_id)
+    before = sorted(open_txs, key=lambda x: str(_tx_get(x, "timestamp", "")))
+    after = sorted([*open_txs, simulated_tx], key=lambda x: str(_tx_get(x, "timestamp", "")))
+    _check_timeline_regression(before, after, "Zaman çizelgesi ihlali")
 
 
 # ---------------------------------------------------------------------------
@@ -640,43 +706,40 @@ def void_transaction(
 
 
 def _validate_post_void_timeline(user_id: str, voided_tx_id: str) -> None:
-    """Void sonrası TÜM tarihler için stok ve nakit >= 0 kontrolü.
-
-    Args:
-        user_id: Kullanıcı ID
-        voided_tx_id: Void edilen işlem ID
+    """Void'lanan işlem düşüldüğünde zaman çizelgesi bozuluyorsa 409 (v8 P8).
 
     Raises:
-        InsufficientBalanceError: Eğer herhangi bir tarihte negatif stok/nakit oluşuyorsa
+        InsufficientBalanceError: void sonrası herhangi bir tarihte İLK DEFA
+            negatif stok/nakit oluşuyorsa
     """
-    # Mevcut tüm işlemleri çek (voided=true olanlar da dahil - çünkü yeni void edildi)
-    client = get_client()
-    transactions = client.collection("transactions")
-    filter_expr = ensure_user_filter(pb_eq("voided", False), user_id)
-    all_records = transactions.get_full_list(
-        query_params={"filter": filter_expr, "sort": "timestamp"}
-    )
 
-    # İlerletici hesapla ve her tarihte stok/nakit >= 0 kontrol et
-    holdings: dict[str, AssetHolding] = {}
-    for tx in all_records:
-        _apply_transaction(holdings, tx)
+    # Çağrı void YAZIMINDAN SONRA gelir: DB'de tx artık voided=true. "before"
+    # durumu (tx henüz ayaktı) için kaydı replay'e geri ekleriz.
+    def _ts(x: object) -> str:
+        return str(_tx_get(x, "timestamp", ""))
 
-        # Stok kontrolü (CASH hariç)
-        for sym, h in holdings.items():
-            if sym != "CASH" and h["quantity"] < -1e-9:
-                raise InsufficientBalanceError(
-                    f"Void sonrası negatif stok: {sym} ({h['quantity']:.6f}) "
-                    f"işlem {_tx_get(tx, 'timestamp', '')[:10]}"
-                )
-
-        # Nakit kontrolü
-        cash_qty = holdings.get("CASH", {}).get("quantity", 0.0)
-        if cash_qty < -1e-9:
-            raise InsufficientBalanceError(
-                f"Void sonrası negatif nakit: {cash_qty:.2f} "
-                f"işlem {_tx_get(tx, 'timestamp', '')[:10]}"
-            )
+    after = _open_txs(user_id)
+    try:
+        # void'lanmış kayıt kullanıcı kurallarında görünmeyebilir → admin okuması
+        revived = get_admin_client().collection("transactions").get_one(voided_tx_id)
+    except Exception:
+        revived = None
+    if revived is not None and getattr(revived, "voided", False):
+        # void'lanmamış gibi replay et (yoksa _apply_for_timeline onu atlar)
+        replay = {
+            "id": getattr(revived, "id", ""),
+            "asset_symbol": getattr(revived, "asset_symbol", ""),
+            "type": getattr(revived, "type", ""),
+            "quantity": getattr(revived, "quantity", 0),
+            "price": getattr(revived, "price", 0),
+            "fee": getattr(revived, "fee", 0) or 0,
+            "timestamp": str(getattr(revived, "timestamp", "")),
+            "voided": False,
+        }
+        before = sorted([*after, replay], key=_ts)
+    else:
+        before = sorted(after, key=_ts)
+    _check_timeline_regression(before, sorted(after, key=_ts), "Void sonrası ihlal")
 
 
 # ---------------------------------------------------------------------------

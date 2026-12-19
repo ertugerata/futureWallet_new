@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="pb-base" content="{{ pb_base }}">
   <title>Yeni Karar – FutureWallet</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -37,47 +36,16 @@
   </footer>
 
   <script src="/static/decision_form.js"></script>
-  <script>
-    // Initialize shared decision form for standalone page
-    document.addEventListener('DOMContentLoaded', function () {
-      if (typeof renderDecisionForm === 'function') {
-        renderDecisionForm(document.getElementById('decisionFormContainer'), {
-          currency: 'TRY', // Default for standalone page
-          onSubmit: async (data) => {
-            try {
-              const res = await fetch('/api/decisions', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                credentials: 'same-origin',
-                body: JSON.stringify(data),
-              });
-              if (res.status === 401) {
-                window.location.href = '/web/login';
-                return;
-              }
-              if (res.ok) {
-                window.location.href = '/web/';
-              } else {
-                const err = await res.json().catch(() => ({ detail: res.statusText }));
-                const msg = Array.isArray(err.detail)
-                  ? err.detail.map(d => (d.loc || []).join('.') + ': ' + d.msg).join('\n')
-                  : (err.detail || res.statusText);
-                throw new Error(msg);
-              }
-            } catch (err) {
-              const errEl = document.getElementById('formError');
-              errEl.textContent = 'Hata: ' + err.message;
-              errEl.hidden = false;
-            }
-          },
-        });
-      }
-    });
+  <script id="decision-form-cfg" type="application/json"
+    data-currency="TRY"
+    data-onsubmit-url="/api/decisions"
+    data-onsubmit-method="POST"
+    data-onsubmit-headers='{"Content-Type":"application/json","X-Requested-With":"XMLHttpRequest"}'
+    data-onsubmit-credentials="same-origin">
   </script>
   </main>
 
-  <footer class="disclaimer">
-    <strong>⚠️ Yasal Uyarı:</strong> Bu ürün yatırım tavsiyesi değildir. FutureWallet, yatırımcıların karar
+  <footer class="disclaimer">    <strong>⚠️ Yasal Uyarı:</strong> Bu ürün yatırım tavsiyesi değildir. FutureWallet, yatırımcıların karar
     süreçlerini takip etmeleri için bir karar destek platformudur. Burada sunulan bilgiler geçmiş verilere
     dayanır ve geleceği garanti etmez. Yatırım kararlarınızı vermeden önce kendi araştırmanızı yapın ve
     gerekirse profesyonel finansal danışmana başvurun.

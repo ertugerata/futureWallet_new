@@ -26,7 +26,7 @@ from pocketbase.errors import ClientResponseError
 
 from services.asset_types import guess_asset_type
 from services.decision_service import get_decision
-from services.errors import ForbiddenError
+from services.errors import ForbiddenError, NotFoundError
 from services.pb import get_client
 from services.price_service import get_price_on
 from services.utils import utc_today
@@ -107,9 +107,11 @@ def create_shadow_position(
             "asset_type": getattr(record, "asset_type", asset_type),
             "created": getattr(record, "created", None),
         }
-    except ForbiddenError:
+    except (ForbiddenError, NotFoundError):
         raise
     except Exception as exc:
+        if isinstance(exc, ClientResponseError) and exc.status == 404:
+            raise NotFoundError("Karar bulunamadı") from exc
         raise ValueError(f"Gölge pozisyon oluşturulamadı: {exc}") from exc
 
 
@@ -329,8 +331,4 @@ def delete_shadow_position(user_id: str, shadow_id: str) -> bool:
     except ForbiddenError:
         raise
     except Exception as e:
-        from pocketbase.errors import ClientResponseError
-
-        if isinstance(e, ClientResponseError) and e.status == 404:
-            raise ValueError("Shadow position not found")
-        raise ValueError("Shadow position not found")
+        raise NotFoundError("Gölge pozisyon bulunamadı") from e

@@ -1,0 +1,17 @@
+# FutureWallet — geliştirme/test bağımlılıkları
+# Üretim bağımlılıklarını da içerir; test/lint/güvenlik araçları eklenir.
+# Derleme: ./bin/uv pip compile --python-version 3.11.5 -o requirements-dev.txt requirements-dev.in
+
+-r requirements.in
+
+# Test
+pytest>=8.0.0
+requests>=2.31.0
+
+# Lint / tip
+ruff>=0.6
+mypy>=1.10
+
+# Güvenlik denetimi (CI)
+pip-audit>=2.0.0
+bandit>=1.7

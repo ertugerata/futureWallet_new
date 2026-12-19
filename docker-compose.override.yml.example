@@ -23,9 +23,6 @@ services:
       - AI_VALUE_SERIES_LIMIT_PER_USER=10
       # Auto retrospective for EXPIRED decisions
       - AUTO_RETROSPECTIVE=false
-      # PocketBase public URL (browser-accessible)
-      - POCKETBASE_PUBLIC_URL=https://pb.yourdomain.com
-
   pocketbase:
     environment:
       # CORS for browser access to PocketBase

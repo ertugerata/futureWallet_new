@@ -3,8 +3,6 @@
 'use strict';
 
 const API = '';
-const PB_BASE = (document.querySelector('meta[name="pb-base"]') || {}).content || '';
-
 /* ── yardımcılar ─────────────────────────────────────────────────── */
 const $ = (sel) => document.querySelector(sel);
 

@@ -1,6 +1,6 @@
-"""POCKETBASE_PUBLIC_URL: tarayicinin erisebildigi PB origin'i CSP connect-src'ye ve
-login sayfasindaki pb-base meta'sina servis-ici URL yerine bunu yazmali (docker
-compose'ta POCKETBASE_URL=http://pocketbase:8090 host tarayicidan cozulemez)."""
+"""v8 P7: UI yalnızca kendi origin'ine istek atar; CSP connect-src 'self' olmalı,
+PB (pocketbase:8090 / POCKETBASE_URL) ve OpenRouter origin'leri connect-src'de YER
+ALMAZ — sunucu taraflı çağrılar CSP'yi ilgilendirmez."""
 
 from __future__ import annotations
 
@@ -10,23 +10,22 @@ import config as cfg
 
 
 @pytest.mark.pb
-def test_public_pb_url_drives_csp_and_page(api_client, pb_server, monkeypatch) -> None:
+def test_csp_connect_src_self_only_no_pb_no_openrouter(api_client, pb_server, monkeypatch) -> None:
+    # servis-içi PB URL docker-internal ad bile olsa CSP'ye sızmamalı
     monkeypatch.setattr(cfg, "POCKETBASE_URL", "http://pocketbase:8090")
-    monkeypatch.setattr(cfg, "POCKETBASE_PUBLIC_URL", "http://127.0.0.1:8080")
 
     r = api_client.get("/web/login")
     assert r.status_code == 200
     csp = r.headers["content-security-policy"]
-    assert "http://127.0.0.1:8080" in csp
-    assert "pocketbase:8090" not in csp
-    assert 'content="http://127.0.0.1:8080"' in r.text
+
+    assert "connect-src 'self'" in csp
+    assert "pocketbase" not in csp
+    assert "openrouter.ai" not in csp
 
 
 @pytest.mark.pb
-def test_public_pb_url_falls_back_to_service_url(api_client, pb_server, monkeypatch) -> None:
-    monkeypatch.setattr(cfg, "POCKETBASE_URL", "http://localhost:8080")
-    monkeypatch.setattr(cfg, "POCKETBASE_PUBLIC_URL", "")
-
-    r = api_client.get("/web/login")
-    assert "http://localhost:8080" in r.headers["content-security-policy"]
-    assert 'content="http://localhost:8080"' in r.text
+def test_pages_have_no_browser_pb_reference(api_client, pb_server) -> None:
+    for path in ("/web/login", "/web/", "/web/decisions/new"):
+        html = api_client.get(path).text
+        assert 'name="pb-base"' not in html, path
+        assert "pocketbase:8090" not in html, path

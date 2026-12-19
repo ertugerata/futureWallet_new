@@ -24,10 +24,6 @@ attrs==26.1.0
     # via aiohttp
 beautifulsoup4==4.15.0
     # via yfinance
-boolean-py==5.0
-    # via license-expression
-cachecontrol==0.14.4
-    # via pip-audit
 ccxt==4.5.64
     # via -r requirements.in
 certifi==2026.10.23
@@ -52,14 +48,8 @@ cryptography==50.0.2
     # via ccxt
 curl-cffi==0.17.0
     # via yfinance
-cyclonedx-python-lib==11.12.0
-    # via pip-audit
-defusedxml==0.7.1
-    # via py-serializable
 fastapi==0.162.0
     # via -r requirements.in
-filelock==4.3.0
-    # via cachecontrol
 frozenlist==1.8.0
     # via
     #   aiohttp
@@ -88,22 +78,12 @@ idna==3.20
     #   httpx2
     #   requests
     #   yarl
-iniconfig==2.3.1
-    # via pytest
 jinja2==3.1.6
     # via -r requirements.in
-license-expression==30.4.4
-    # via cyclonedx-python-lib
 lxml==6.1.3
     # via yfinance
-markdown-it-py==4.2.0
-    # via rich
 markupsafe==3.0.4
     # via jinja2
-mdurl==0.1.2
-    # via markdown-it-py
-msgpack==1.2.4
-    # via cachecontrol
 multidict==7.2.1
     # via
     #   aiohttp
@@ -115,33 +95,14 @@ numpy==2.4.6
     #   yfinance
 opentelemetry-api==1.45.2
     # via fastapi
-packageurl-python==0.17.6
-    # via cyclonedx-python-lib
-packaging==26.3
-    # via
-    #   pip-audit
-    #   pip-requirements-parser
-    #   pytest
 pandas==3.1.1
     # via
     #   -r requirements.in
     #   yfinance
 peewee==4.5.3
     # via yfinance
-pip==26.3
-    # via pip-api
-pip-api==0.0.35
-    # via pip-audit
-pip-audit==2.10.1
-    # via -r requirements.in
-pip-requirements-parser==32.0.1
-    # via pip-audit
 platformdirs==4.14.5
-    # via
-    #   pip-audit
-    #   yfinance
-pluggy==1.7.0
-    # via pytest
+    # via yfinance
 pocketbase==0.17.3
     # via -r requirements.in
 propcache==0.5.4
@@ -150,8 +111,6 @@ propcache==0.5.4
     #   yarl
 protobuf==7.36.2
     # via yfinance
-py-serializable==2.2.0
-    # via cyclonedx-python-lib
 pyasn1==0.6.5
     # via -r requirements.in
 pycares==5.2.1
@@ -164,14 +123,6 @@ pydantic==2.14.3
     #   fastapi
 pydantic-core==2.50.4
     # via pydantic
-pygments==2.21.0
-    # via
-    #   pytest
-    #   rich
-pyparsing==3.3.3
-    # via pip-requirements-parser
-pytest==9.2.0
-    # via -r requirements.in
 python-dateutil==4.0.0
     # via pandas
 python-dotenv==1.2.4
@@ -185,28 +136,18 @@ pyyaml==6.0.3
 requests==2.34.2
     # via
     #   -r requirements.in
-    #   cachecontrol
     #   ccxt
-    #   pip-audit
     #   yfinance
-rich==15.0.0
-    # via pip-audit
 setuptools==84.2.1
     # via
     #   -r requirements.in
     #   ccxt
-sortedcontainers==2.4.0
-    # via cyclonedx-python-lib
 soupsieve==4.1.1
     # via
     #   -r requirements.in
     #   beautifulsoup4
 starlette==1.10.0
     # via fastapi
-tomli==2.5.0
-    # via pip-audit
-tomli-w==1.2.0
-    # via pip-audit
 truststore==0.10.5
     # via
     #   httpcore2
@@ -218,7 +159,6 @@ typing-extensions==4.16.0
     #   anyio
     #   beautifulsoup4
     #   ccxt
-    #   cyclonedx-python-lib
     #   fastapi
     #   httpx2
     #   opentelemetry-api

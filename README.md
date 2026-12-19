@@ -105,20 +105,32 @@ Hassas anahtarlar ve ortam değişkenleri `.env` dosyası üzerinden yapılandı
 | Değişken | Açıklama | Varsayılan | Zorunlu mu? |
 |---|---|---|---|
 | `POCKETBASE_URL` | PocketBase sunucu URL'si (servis→PB) | `http://localhost:8080` | Hayır (compose bunu ağ içi değere sabitler) |
-| `POCKETBASE_PUBLIC_URL` | Tarayıcının eriştiği PB adresi (login fetch + CSP `connect-src`) | `""` → `POCKETBASE_URL` ile aynı | Docker Compose'ta önerilir (compose default `http://127.0.0.1:8080`) |
 | `POCKETBASE_EMAIL` | PocketBase superuser e-postası | - | **Evet** (eksikse `config.py` RuntimeError) |
 | `POCKETBASE_PASSWORD` | PocketBase superuser parolası | - | **Evet** (eksikse `config.py` RuntimeError) |
 | `ALLOWED_ORIGINS` | CORS izinli origin listesi (virgüllü) | `""` (yalnızca same-origin) | Hayır |
 | `ALLOWED_HOSTS` | İzinli HTTP Host başlıkları | `localhost,127.0.0.1` | Hayır |
 | `OPENROUTER_API_KEY` | OpenRouter API anahtarı | `""` | AI özellikleri için (yoksa AI uçları 503) |
 | `OPENROUTER_BASE_URL` | OpenRouter temel adresi | `https://openrouter.ai/api/v1` | Hayır |
-| `OPENROUTER_MODELS` | Model fallback zinciri (virgüllü) | `anthropic/claude-3.5-sonnet,google/gemini-2.0-flash-001,deepseek/deepseek-r1` | Hayır |
+| `OPENROUTER_MODELS` | Model fallback zinciri (virgüllü; boşsa AI uçları 503) | `""` | Hayır |
 | `ENABLE_SCHEDULER` | APScheduler açık/kapalı | `true` | Hayır |
+| `SCHEDULER_LEADER` | `WEB_CONCURRENCY>1` iken scheduler'ı başlatan tek worker | `true` | Hayır |
+| `WEB_CONCURRENCY` | Worker sayısı (>1 ise scheduler yalnız leader'da; rate limiter süreç bazlı) | `1` | Hayır |
 | `TCMB_API_KEY` | TCMB EVDS API anahtarı | `""` | TÜFE benchmark için |
 | `FRED_API_KEY` | FRED API anahtarı | `""` | US CPI benchmark için |
 | `AUTO_RETROSPECTIVE` | Otomatik retrospektif aktif/pasif (EXPIRED kararlar için) | `false` | Hayır |
 | `AUTO_RETROSPECTIVE_DAILY_LIMIT` | Otomatik retrospektif günlük kullanıcı limiti | `10` | Hayır |
 | `APP_HOST` / `APP_PORT` | Uvicorn bind hedefi (`uvicorn` CLI kullanılıyorsa CLI geçerli) | `127.0.0.1` / `8000` | Hayır |
+| `APP_ENV` | Ortam; `production` iken `COOKIE_SECURE=false` **açılışta hata** | `development` | Hayır |
+| `COOKIE_SECURE` | Oturum çerezi Secure bayrağı (true → `__Host-fw_session`) | `false` | Hayır |
+| `DEBUG` | `/docs` açınlığı + HSTS atlaması | `false` | Hayır |
+| `TRUSTED_PROXIES` | Güvenilen proxy IP/CIDR listesi (XFF okuma izni) | `""` | Hayır |
+| `LOGIN_RATE_LIMIT_PER_MINUTE` | Login limiti (IP+identity başına/dk) | `5` | Hayır |
+| `LOGIN_IP_MINUTE_LIMIT` | Login limiti (yalnız IP başına/dk) | `20` | Hayır |
+| `LOGIN_GLOBAL_MINUTE_LIMIT` | Login global limit (dk) | `100` | Hayır |
+| `AI_DAILY_LIMIT_PER_USER` / `AI_MINUTE_LIMIT_PER_USER` | AI uçları günlük/dk limiti | `30` / `5` | Hayır |
+| `VALUE_SERIES_MINUTE_LIMIT` / `VALUE_SERIES_DAILY_LIMIT` | value-series uç limiti | `10` / `100` | Hayır |
+| `SIMULATION_MINUTE_LIMIT` / `SIMULATION_DAILY_LIMIT` | monte-carlo + stress-test limiti | `6` / `60` | Hayır |
+| `NARRATIVE_MINUTE_LIMIT` / `NARRATIVE_DAILY_LIMIT` | narrative uç limiti | `5` / `30` | Hayır |
 
 > **Fail-Closed Güvenlik Notu:** `POCKETBASE_EMAIL`/`POCKETBASE_PASSWORD` boşsa uygulama import aşamasında RuntimeError ile başlar.
 
@@ -158,8 +170,8 @@ docker compose up -d --build
 
 ### Konteyner Mimarisi
 
-- `pocketbase`: PocketBase v0.40.6 servisi (`127.0.0.1:8080:8090`). Veritabanı verisi adlandırılmış Docker volume'ünde (`pb_data`) kalıcı saklanır; migration'lar imajla gelir. **CORS `--origins` flag** ile sadece izinli origin'lere izin verir (`PB_ALLOWED_ORIGINS` env ile ayarlanır).
-- `futurewallet`: FastAPI hesaplama servisi (`127.0.0.1:8000:8000`). Servis→PB trafiği ağ-internal `POCKETBASE_URL=http://pocketbase:8090`; tarayıcı→PB (login + CSP `connect-src`) `POCKETBASE_PUBLIC_URL` üzerinden yürür — compose varsayılanı `http://127.0.0.1:8080`, `.env` ile ezilebilir. Uvicorn container içinde `0.0.0.0:8000`'e bind olur (port yayını host'ta yalnız `127.0.0.1`'e bağlıdır).
+- `pocketbase`: PocketBase v0.40.6 servisi. **Host'a port yayını yoktur** (yalnız compose ağı içinden `pocketbase:8090`; UI artık PB'ye doğrudan gitmez — v8 P7). Veritabanı verisi adlandırılmış Docker volume'ünde (`pb_data`) kalıcı saklanır; migration'lar imajla gelir. **CORS `--origins` flag** ile sadece izinli origin'lere izin verir (`PB_ALLOWED_ORIGINS` env ile ayarlanır).
+- `futurewallet`: FastAPI hesaplama servisi (`127.0.0.1:8000:8000`). Servis→PB trafiği ağ-internal `POCKETBASE_URL=http://pocketbase:8090`. Tüm tarayıcı trafiği aynı origin'e (`/api/*`, `/health`) gider; CSP `connect-src 'self'`. Uvicorn container içinde `0.0.0.0:8000`'e bind olur (port yayını host'ta yalnız `127.0.0.1`'e bağlıdır).
 
 **Güvenlik Sertleştirme (v5 P7):**
 - `pocketbase`: `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`

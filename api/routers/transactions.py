@@ -7,9 +7,8 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pocketbase import PocketBase
 
-from api.dependencies import csrf_protect, get_current_user, get_pb_admin, get_pb_user
+from api.dependencies import csrf_protect, get_current_user
 from api.schemas import (
     PB_ID_PATTERN,
     SYMBOL_PATTERN,
@@ -28,7 +27,6 @@ def list_transactions(
     tx_type: TxType | None = Query(None),
     start_date: date | None = Query(None),
     end_date: date | None = Query(None),
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Kullanıcının işlem listesi (v8 P6: tipli filtreler — bozuk tarih/geçersiz tip 422)."""
@@ -48,7 +46,6 @@ def list_transactions(
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=[Depends(csrf_protect)])
 def create_transaction(
     body: TransactionCreateRequest,
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Yeni bir işlem kaydı ekler (event log)."""
@@ -69,7 +66,6 @@ def create_transaction(
 @router.get("/{transaction_id}")
 def get_transaction(
     transaction_id: str = Path(pattern=PB_ID_PATTERN),
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Tekil işlem kaydı (sahiplik kontrolü ile)."""
@@ -87,7 +83,6 @@ def get_transaction(
 )
 def void_transaction(
     transaction_id: str = Path(pattern=PB_ID_PATTERN),
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """İşlem kaydını voided yap (soft delete)."""

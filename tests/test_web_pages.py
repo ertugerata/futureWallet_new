@@ -11,7 +11,7 @@ def test_login_page_served(api_client) -> None:
     resp = api_client.get("/web/login")
     assert resp.status_code == status.HTTP_200_OK
     html = resp.text
-    assert 'name="pb-base"' in html, "pbBase enjekte edilmeli"
+    assert 'name="pb-base"' not in html, "v8 P7: PB meta'sı kaldırıldı (UI own-origin)"
     assert 'id="loginForm"' in html
     assert "/static/login.js" in html
 
@@ -45,9 +45,8 @@ def test_csp_header_blocks_inline_style(api_client) -> None:
     csp = resp.headers.get("content-security-policy", "")
     assert "style-src 'self'" in csp
     assert "unsafe-inline" not in csp
-    import config
-
-    assert f"connect-src 'self' {config.POCKETBASE_URL}" in csp, "PB origin connect-src'te olmalı"
+    assert "connect-src 'self';" in csp, "v8 P7: connect-src yalnızca own-origin"
+    assert "openrouter" not in csp and "pocketbase" not in csp
     assert 'style="' not in resp.text, "dashboard inline style içermemeli (CSP ihlali)"
 
 

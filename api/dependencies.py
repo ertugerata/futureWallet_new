@@ -9,21 +9,18 @@ from __future__ import annotations
 import logging
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Optional
 
 from fastapi import Depends, HTTPException, Path, Request, status
-from pocketbase import PocketBase
 from pocketbase.errors import ClientResponseError
 
+from api.schemas import CurrentUser
 from config import (
     ALLOWED_ORIGINS,
     TRUSTED_PROXIES,
 )
 from services.auth_cookie import session_cookie_name
-from services.pb import get_admin_client
 from services.rate_limit import (
-    check_ai_rate_limit,
     check_narrative_rate_limit,
     check_retrospective_rate_limit,
     check_simulation_rate_limit,
@@ -73,15 +70,7 @@ _token_user_cache = _TokenUserCache()
 
 logger = logging.getLogger("futurewallet")
 
-
-@dataclass
-class CurrentUser:
-    """Doğrulanmış PB kullanıcısı: id, e-posta, JWT ve kullanıcı bazlı PB istemcisi."""
-
-    id: str
-    email: str
-    token: str
-    pb: Any
+# CurrentUser TEK kaynak: api.schemas.CurrentUser (v8 P7)
 
 
 # ---------------------------------------------------------------------------
@@ -198,9 +187,10 @@ def get_current_user_hybrid(request: Request) -> dict | None:
         # PB auth errors (401, 403) -> return None (will become 401)
         if e.status in (401, 403):
             return None
-        # PB network/server errors (5xx) -> raise PocketBaseUnavailableError for 503
-        if e.status >= 500:
-            raise PocketBaseUnavailableError(f"PocketBase error: {e.status}")
+        # SDK, bağlantı hatasını status=0 ile sarar; 5xx ile birlikte PB
+        # erişilemez sayılır -> 503 (v8 P1-f kabul: "PB erişilemezken /me 503")
+        if e.status == 0 or e.status >= 500:
+            raise PocketBaseUnavailableError(f"PocketBase erişilemez (status={e.status})")
         return None
     except Exception as e:
         # Network errors, timeouts -> raise PocketBaseUnavailableError for 503
@@ -235,17 +225,6 @@ def get_optional_current_user(request: Request) -> Optional[CurrentUser]:
         token=user.get("token", ""),
         pb=user.get("pb"),
     )
-
-
-def check_ai_rate_limit_dependency(user: CurrentUser = Depends(get_current_user)) -> None:
-    """AI endpoint'leri için hız sınırı kontrolü (retrospective kategorisi)."""
-    allowed, retry_after = check_ai_rate_limit(user.id, "retrospective")
-    if not allowed:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="AI hız sınırı aşıldı",
-            headers={"Retry-After": str(retry_after or 60)},
-        )
 
 
 def check_retrospective_rate_limit_dependency(
@@ -411,13 +390,3 @@ def csrf_protect(request: Request) -> None:
         status_code=status.HTTP_403_FORBIDDEN,
         detail="CSRF koruması: Origin/Referer başlığı eksik",
     )
-
-
-def get_pb_admin() -> PocketBase:
-    """Admin yetkili PocketBase istemcisi (yazma işlemleri için)."""
-    return get_admin_client()
-
-
-def get_pb_user(user: CurrentUser = Depends(get_current_user)) -> PocketBase:
-    """Kullanıcı yetkili PocketBase istemcisi (okuma işlemleri için)."""
-    return user.pb

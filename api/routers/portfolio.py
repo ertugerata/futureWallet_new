@@ -10,13 +10,11 @@ from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pocketbase import PocketBase
 
 from api.dependencies import (
     check_value_series_rate_limit_dependency,
     csrf_protect,
     get_current_user,
-    get_pb_user,
 )
 from api.schemas import (
     BenchmarkCompareRequest,
@@ -48,7 +46,6 @@ router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 def get_snapshot(
     as_of: date | None = None,
     base_currency: Currency = "USD",
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Kullanıcının portföy snapshot'ı (v8 P6: tipli query — bozuk tarih 422)."""
@@ -65,7 +62,6 @@ def get_snapshot(
 @router.post("/time-travel", dependencies=[Depends(csrf_protect)])
 def time_travel(
     body: TimeTravelRequest,
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """T_start pozisyonlarını T_target fiyatlarıyla değerler."""
@@ -83,7 +79,6 @@ def time_travel(
 @router.post("/real-valuation", dependencies=[Depends(csrf_protect)])
 def real_valuation(
     body: RealValuationRequest,
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Enflasyondan arındırılmış reel getiri hesaplar."""
@@ -102,7 +97,6 @@ def real_valuation(
 @router.post("/benchmark", dependencies=[Depends(csrf_protect)])
 def benchmark_compare(
     body: BenchmarkCompareRequest,
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Portföy performansını benchmark'larla kıyaslar."""
@@ -155,7 +149,7 @@ def _generate_dates(start: date, end: date, step: Step) -> list[date]:
     if estimated_points > 400:
         raise HTTPException(
             status_code=422,
-            detail=f"Maksimum 400 nokta izin verilir (hesaplanan: {estimated_points})",
+            detail="Maksimum 400 nokta izin verilir (hesaplanan: %d)" % estimated_points,
         )
 
     if step == "monthly":
@@ -209,7 +203,6 @@ def value_series(
     end_date: date | None = None,
     step: Step = "daily",
     base_currency: Currency = "USD",
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Zaman serisi portföy değerleri (v8 P6: tipli query + aritmetik nokta sayısı)."""
@@ -240,7 +233,6 @@ def value_series(
 
 @router.get("/market-prices")
 def get_market_prices(
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Güncel piyasa fiyatlarını getirir."""

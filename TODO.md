@@ -1,10 +1,10 @@
-# FutureWallet – TODO & Sprint Takip Listesi (v8 – 2026-12-12 doğrulanmış durum)
+# FutureWallet – TODO & Sprint Takip Listesi (v9 – 2026-12-19 doğrulanmış durum)
 
 > **Kaynak & Dayanak:** Durum tespiti Graphify bilgi grafiği (`graphify-out/`) ve gerçek PocketBase (v0.40.6) test koşusu ile yapıldı. Kapanan v3 denetiminin ham prompt dosyaları (`FUTUREWALLET_DUZELTME_PROMPTLARI.md`, `SPRINT_PLANI_KALANLAR.md`, `GUNCEL_IS_PLANI.md`) 2026-11-17'de arşivden kaldırıldı — geçmişleri git log'da. v4 sertleştirme çalışması (`feat/v4-critical-hardening` dalı) 2026-11-21'de tamamlandı. **v5 doğrulaması sırasında 9 yeni hata bulundu** (Prompt 1-9). **v5 tamamlandı: 159/159 test + 10/10 hardening yeşil.** **v7 kritik sertleştirme (P1-P7) tamamlandı: 159/159 test + 10/10 hardening yeşil.**
 > **Temel İlke (Prompt 0):** Yalnızca gerçek PocketBase entegrasyon testinden geçen maddeler `[x]` yapılabilir.
 > **Doğrulama kanıtı:** `pytest tests` → **159/159 geçti** (tek oturum, gerçek PB sunucusu ile; v4 hardening testleri dahil); `ruff check .` ve `ruff format --check .` **sıfır hata**; `mypy api services config.py web_app` (gevşek mod) hatasız; `python -c "import api.app"` başarılı. Sertleştirme regresyon testleri (`tests/test_hardening.py`) 10/10 yeşil.
 >
-> **v8 ilerlemesi (2026-12-19):** `FUTUREWALLET_DUZELTME_PROMPTLARI_v8.md` P1–P6 tamamlandı; doğrulama `pytest -q` → **192/192 geçti** (gerçek PB; `tests/test_v8_p5_decision_ai.py` 13 test, `tests/test_v8_p6_input_validation.py` 20 test + v5 boş testinin gerçek hâli dahil), `ruff check .` + `ruff format --check .` + `mypy` sıfır hata. P7–P8 açık.
+> **v8 TAMAMLANDI (2026-12-19, commit `84596d8`→`P8`):** `FUTUREWALLET_DUZELTME_PROMPTLARI_v8.md` P1–P8 uygulandı. Doğrulama (bu oturum, komut çıktılarıyla): `pytest -q` → **228/228 geçti** (gerçek PB, tek oturum; `test_v8_p5_decision_ai.py` 13, `test_v8_p6_input_validation.py` 20, `test_v8_p7_hygiene.py` 15, `test_v8_regressions.py` 22 dahil), `ruff check .` + `ruff format --check .` + `mypy` sıfır hata. P8 sırasında bulunan ve düzeltilen EK ürün kusurları: auth_refresh ağ hatasının `status=0` 503'e dönüşmemesi; `_apply_transaction`'daki `max(0)` kelepçesi yüzünden zaman çizelgesi doğrulamasının hiç tetiklenmemesi (regresyon tabanlı `_check_timeline_regression` yazıldı); void-öncesi durumun replay'e geri eklenmemesi; OpenRouter 401'in generik `except`'te yutulması; counterfactual'ın tipli hata yerine `ValueError` atması (500 üretiyordu).
 
 ---
 
@@ -16,7 +16,7 @@
 | `price_service.py` | SyntaxError giderildi; `get_price_on` PB→yfinance→ccxt zinciri çalışıyor | [x] Tamamlandı |
 | PB Okuma Yolları | `services/pb.py` sarmalayıcıları (`get_full_list`/`get_one`/`update(id, body)`); tüm filtreler `client.filter(raw, params)` parametreli | [x] Tamamlandı |
 | Auth & Kimlik Doğrulama | `X-User-ID` ve statik `API_TOKEN` tamamen kaldırıldı; `get_current_user` PB JWT doğrulaması + sahiplik kontrolleri canlı | [x] Tamamlandı |
-| Şema & Erişim Kuralları | `pb_migrations/` 10 migration (v4: write rules null + rate limit; v5: housing_index text→number), RLS kuralları, benzersiz indeksler, kullanıcı izolasyonu test edildi | [x] Tamamlandı |
+| Şema & Erişim Kuralları | `pb_migrations/` 11 migration (v4: write rules null + rate limit; v5: housing_index text→number), RLS kuralları, benzersiz indeksler, kullanıcı izolasyonu test edildi | [x] Tamamlandı |
 | Test Altyapısı | Gerçek PB binary fixture'ları; PB'yi taklit eden MagicMock yok (yalnızca dış AI/HTTP mock'ları) | [x] Tamamlandı |
 | Ledger | 409 yetersiz stok, kullanıcı bazlı kilit, ortalama maliyet, unrealized PnL, `cash_received` (DIVIDEND); value-series N+1/lookahead/çift sayım düzeltildi (v5 P2) | [x] Tamamlandı |
 | AI Servisi | OpenRouter fallback zinciri + 502/503 semantiği + prompt injection etiketi + **hız sınırı + hata sızıntısı kapalı** | [x] Tamamlandı |
@@ -84,29 +84,29 @@
 ## 📋 Hızlı Kontrol Listesi
 
 ```text
-[x] 1. python -c "import api.app" hatasız.
-[x] 2. ruff check . + ruff format --check . sıfır hata.
-[x] 3. Boş PB + migration → 10 migration; izolasyon testleri geçiyor.
-[x] 4. İki farklı kullanıcı birbirinin verisini okuyamıyor (404).
-[x] 5. Repoda changeme / admin@example.com / API_TOKEN yok.
-[x] 6. Snapshot 2 işlem sonrası dolu; cash_received DIVIDEND'i sayıyor.
-[x] 7. Fazla SELL → 409 Conflict.
-[x] 8. Time-travel 5 BTC 30k→60k %100 PnL senaryo testi geçiyor.
-[x] 9. OpenRouter fallback 502/503 semantiği + hız sınırı + hata sızıntısı kapalı testli.
-[x] 10. market_crash %50 kalıcı şok testi geçiyor.
-[x] 11. EXPIRED job + refresh_macro job + auto_retrospective job PB üzerinde uçtan uca testli (ilk çalışma <30sn).
-[x] 12. Web UI login → dashboard akışı CSP/konsol hatası olmadan tarayıcıda doğrulandı.
-[x] 13. P1–P14 + v4/v5/v7 hardening testleri geçiyor (159/159 test, 10/10 hardening dahil).
-[x] 14. Docker compose build → user!=root, .dockerignore pb_data/pb_bin/tests/docs, CSP hardened, /health real PB check, security hardening (read_only, cap_drop, no-new-privileges).
-[x] 15. VaR/CVaR yön hatası düzeltilmiş (v5 P1).
-[x] 16. value-series lookahead/çift sayım düzeltilmiş (v5 P2).
-[x] 17. Chart.js vendor eklenmiş, CSP uyumlu (v5 P4).
-[x] 18. CI Lint temiz (v5 P5).
-[x] 19. AUTO_RETROSPECTIVE job + housing_index migration (v5 P6).
-[x] 20. Hata semantiği düzeltildi, PB/compose sertleştirildi (v5 P7).
-[x] 21. MVP/TODO senkronize (v5 P8).
-[x] 22. Regresyon test dosyası + son doğrulama (v5 P9).
-[x] 23. v7 P1-P7 kritik sertleştirme tamamlandı (159/159 test).
+[x] 1. python -c "import api.app" hatasız. — CI "Import smoke check"; tüm süit import'u çalıştırır.
+[x] 2. ruff check . + ruff format --check . sıfır hata. — test_ruff_clean, test_ruff_format_clean.
+[x] 3. Boş PB + migration → 11 migration; izolasyon testleri geçiyor. — test_pb_integration.py.
+[x] 4. İki farklı kullanıcı birbirinin verisini okuyamıyor (404). — test_security_pb_filter.py; test_put_oracle_equivalence (v8).
+[x] 5. Repoda changeme / admin@example.com / API_TOKEN yok. — pip-audit/bandit CI job'ları + repo taraması.
+[x] 6. Snapshot 2 işlem sonrası dolu; cash DIVIDEND'i sayıyor. — test_buy_sell_average_cost_and_snapshot, test_dividend_cash_received_in_snapshot, test_cash_realized_proceeds_in_snapshot (v8).
+[x] 7. Fazla SELL → 409 Conflict. — test_overselling_returns_409_conflict; v8: test_retroactive_sell_cannot_oversell_cumulative, test_void_buy_blocked_by_later_sell.
+[x] 8. Time-travel 5 BTC 30k→60k %100 PnL. — test_time_travel_double_price_yields_100_pct_pnl.
+[x] 9. OpenRouter fallback 502/503 + hız sınırı + sızıntı kapalı. — test_ai_service.py; v8: test_ai_fallback_stops_only_on_auth_errors, test_no_detail_fstring_leaks_in_api, test_broken_as_of_422_no_isoformat_leak.
+[x] 10. market_crash %50 kalıcı şok. — test_market_crash_shock_persists_to_maturity.
+[x] 11. EXPIRED + refresh_macro + auto_retrospective job'ları PB'de uçtan uca. — test_expiry_e2e.py; v8: test_expired_job_fills_retrospectives_with_limit, test_start_scheduler_registers_auto_retro_job.
+[x] 12. Web UI login → dashboard akışı tarayıcıda CSP/konsol hatasız. — tarayıcı E2E (v8 doğrulaması, bkz. v8 notu).
+[x] 13. Tüm sertleştirme testleri geçiyor — **228/228** (2026-12-19).
+[x] 14. Docker compose healthy: user!=root, read_only, cap_drop, /health gerçek PB (down→503). — test_hardening.py, test_health_503_when_pb_down, test_production_requires_secure_cookie; `docker compose ps` → iki servis healthy.
+[x] 15. VaR/CVaR yön düzeltmesi. — test_compute_var_cvar_unit.
+[x] 16. value-series lookahead/çift sayım + snapshot paritesi. — test_value_series_no_lookahead_no_double_count; v8: test_snapshot_no_lookahead, test_snapshot_value_series_parity.
+[x] 17. Chart.js vendor + CSP. — test_dashboard_has_sri_panels_and_disclaimer, test_csp_connect_src_self_only_no_pb_no_openrouter.
+[x] 18. CI Lint temiz. — ci.yml lint job (requirements-dev.txt).
+[x] 19. AUTO_RETRO job + housing_index migration. — test_auto_retrospective_job_added_when_enabled (v8'de boş olmayan hâli), test_housing_index_number_field.
+[x] 20. Hata semantiği + cookie/auth + CSRF + girdi doğrulama. — v8: test_cookie_csrf_matrix, test_login_works_with_stale_session_cookie, test_cookie_secure_host_prefix_roundtrip, test_auth_me_503_when_pb_unreachable, test_v8_p6_input_validation.py (20 test).
+[x] 21. MVP/TODO/config senkron. — test_env_example_keys_match_config, test_compose_app_env_subset_of_config, test_readme_documents_all_env_keys.
+[x] 22. v8 regresyon dosyası + duman + boş test taraması. — test_v8_regressions.py (22), test_smoke_all_api_endpoints_no_5xx, test_no_vacuous_tests.
+[x] 23. v7 P1-P7 kritik sertleştirme tamamlandı. — commit `c1deb26`.
 ```
 
 ---

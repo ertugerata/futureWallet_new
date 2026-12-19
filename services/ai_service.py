@@ -272,6 +272,8 @@ def _call_openrouter_with_fallback(
                 logger.error("OpenRouter model %s hatalı yanıt: %s", model_name, last_error)
                 break
 
+            except AIUnavailableError:
+                raise  # auth hatası zinciri durdurur; yutulmaz (v8 P2-6)
             except (httpx.TimeoutException, httpx.NetworkError) as net_err:
                 logger.warning("OpenRouter model %s ağ hatası: %s", model_name, net_err)
                 last_error = _truncate_for_log(str(net_err))

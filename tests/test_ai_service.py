@@ -139,7 +139,7 @@ def test_retrospective_endpoint_503_without_api_key(api_client, auth_headers) ->
 @pytest.mark.pb
 def test_narrative_endpoint_200_with_mocked_ai(api_client, auth_headers, monkeypatch) -> None:
     monkeypatch.setattr(
-        "api.app.srv_generate_risk_narrative",
+        "services.ai_service.generate_risk_narrative",
         lambda **kw: "Test anlatısı — yatırım tavsiyesi değildir.",
     )
     resp = api_client.post(

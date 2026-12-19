@@ -3,6 +3,7 @@ Multi-Asset Portfolio Manager
 Kripto + Borsa + Emtia + Forex varlıklarını yönetir
 """
 
+import logging
 from datetime import timedelta
 from typing import Literal
 
@@ -11,6 +12,8 @@ import pandas as pd
 import yfinance as yf
 
 from services.utils import utc_now, utc_today
+
+logger = logging.getLogger(__name__)
 
 
 class AssetManager:
@@ -74,7 +77,7 @@ class AssetManager:
             return price_usd
 
         except Exception as e:
-            print(f"Fiyat çekme hatası ({symbol}): {e}")
+            logger.warning("Fiyat çekme hatası (%s): %s", symbol, e)
             return None
 
     def _get_yfinance_price(self, symbol: str) -> float:
@@ -89,7 +92,7 @@ class AssetManager:
                     val = val.iloc[0]
                 return float(val)
         except Exception as e:
-            print(f"YFinance Error ({symbol}): {e}")
+            logger.warning("YFinance hatası (%s): %s", symbol, e)
         return None
 
     def get_historical_data(self, symbol: str, asset_type: str, days: int = 365) -> pd.DataFrame:
@@ -126,7 +129,7 @@ class AssetManager:
                     return data
 
         except Exception as e:
-            print(f"Veri çekme hatası: {e}")
+            logger.warning("Veri çekme hatası: %s", e)
             return pd.DataFrame()
 
     def calculate_portfolio_value(self, holdings: dict) -> dict:

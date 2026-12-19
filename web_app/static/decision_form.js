@@ -2,6 +2,48 @@
 'use strict';
 
 /**
+ * Reads form configuration from a `<script type="application/json">` block
+ * with id "decision-form-cfg" that must exist in the same document.
+ * Returns a config object suitable for passing to renderDecisionForm().
+ */
+function _readFormConfig() {
+    const cfgEl = document.getElementById('decision-form-cfg')
+    if (!cfgEl) return null
+    try {
+        const raw = cfgEl.innerHTML.trim()
+        if (!raw) return null
+        const cfg = JSON.parse(raw)
+        return {
+            currency: cfg.currency || 'TRY',
+            onSubmit: async (formData) => {
+                const url = cfg['data-onsubmit-url'] || '/api/decisions'
+                const method = cfg['data-onsubmit-method'] || 'POST'
+                const headers = JSON.parse(cfg['data-onsubmit-headers'] || '{"Content-Type":"application/json"}')
+                const credentials = cfg['data-onsubmit-credentials'] || 'same-origin'
+                const res = await fetch(url, { method, headers, credentials, body: JSON.stringify(formData) })
+                if (res.status === 401) {
+                    window.location.href = '/web/login'
+                    return
+                }
+                if (res.ok) {
+                    window.location.href = '/web/'
+                } else {
+                    const err = await res.json().catch(() => ({ detail: res.statusText }))
+                    const msg = Array.isArray(err.detail)
+                        ? err.detail.map(d => (d.loc || []).join('.') + ': ' + d.msg).join('\n')
+                        : (err.detail || res.statusText)
+                    throw new Error(msg)
+                }
+            },
+            onCancel: cfg.onCancel, // undefined → caller may omit cancel button
+        }
+    } catch (e) {
+        console.error('decision-form config read error', e)
+        return null
+    }
+}
+
+/**
  * Renders a decision form into the given container.
  * @param {HTMLElement} container - The container element to render the form into
  * @param {Object} options - Configuration options
@@ -12,7 +54,8 @@
  * @returns {HTMLFormElement} The created form element
  */
 function renderDecisionForm(container, options) {
-    const { onSubmit, onCancel, initialData = {}, currency = 'TRY' } = options;
+    const cfg = _readFormConfig() || options
+    const { onSubmit, onCancel, initialData = {}, currency = cfg.currency } = cfg
 
     const formHtml = `
         <div class="form-row">

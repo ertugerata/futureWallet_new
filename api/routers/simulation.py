@@ -8,15 +8,12 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
-from pocketbase import PocketBase
 
 from api.dependencies import (
     check_narrative_rate_limit_dependency,
     check_simulation_rate_limit_dependency,
     csrf_protect,
     get_current_user,
-    get_pb_admin,
-    get_pb_user,
 )
 from api.schemas import (
     PB_ID_PATTERN,
@@ -65,7 +62,6 @@ def monte_carlo(
     percentiles: str = Query("5,50,95", description="Percentiller (örn: 5,50,95)"),
     seed: int | None = Query(None, description="RNG seed"),
     base_currency: Currency = Query("USD", description="Sonuç para birimi"),
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Monte Carlo simülasyonu: portfolio gelecek değer dağılımları."""
@@ -126,7 +122,6 @@ def monte_carlo(
 )
 def stress_test(
     body: StressTestRequest,
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Makro şok senaryoları altında portföy değerlerini simüle eder."""
@@ -157,7 +152,7 @@ def narrative(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Monte Carlo / stres test sonucu için Türkçe risk anlatısı."""
-    from api.app import srv_generate_risk_narrative
+    from services.ai_service import generate_risk_narrative as srv_generate_risk_narrative
 
     narrative_text = srv_generate_risk_narrative(
         simulation_result=body.simulation_result,
@@ -175,7 +170,6 @@ counterfactual_router = APIRouter(prefix="/api/counterfactual", tags=["counterfa
 )
 async def create_shadow_position(
     body: ShadowPositionCreateRequest,
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Gölge pozisyon oluşturur."""
@@ -200,7 +194,6 @@ async def list_shadow_positions(
     decision_id: str | None = Query(
         None, pattern=PB_ID_PATTERN, description="Filtrelenecek karar ID"
     ),
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Gölge pozisyonları listeler."""
@@ -213,7 +206,6 @@ async def list_shadow_positions(
 @counterfactual_router.get("")
 async def counterfactual_compare(
     decision_id: str = Query(..., pattern=PB_ID_PATTERN, description="Kıyaslanacak karar ID"),
-    pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Karar için 'Ne olurdu?' senaryosu."""
@@ -229,7 +221,6 @@ async def counterfactual_compare(
 @counterfactual_router.delete("/shadow-positions/{shadow_id}", dependencies=[Depends(csrf_protect)])
 async def delete_shadow_position(
     shadow_id: Annotated[str, Path(pattern=PB_ID_PATTERN)],
-    pb: PocketBase = Depends(get_pb_admin),
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Gölge pozisyon siler."""

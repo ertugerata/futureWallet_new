@@ -74,24 +74,28 @@ def test_scheduler_registers_daily_macro_job(pb_server) -> None:
     from fastapi.testclient import TestClient
 
     import api.app as app_module
+    from services.scheduler import get_scheduler
 
     with TestClient(app_module.app):
-        ids = {job.id for job in app_module._scheduler.get_jobs()}
+        scheduler = get_scheduler()
+        assert scheduler is not None, "scheduler test ortamında kapalı"
+        ids = {job.id for job in scheduler.get_jobs()}
     assert "expire_decisions" in ids
     assert "refresh_macro" in ids
 
 
 def test_prune_rate_limits_drops_expired(pb_server) -> None:
-    """#6: süresi dolmuş sayaç anahtarları budanır."""
-    from api.app import _RETRO_RATE_LIMITS, _prune_rate_limits
+    """#6 (v8 P7): RateLimiter süresi dolmuş anahtarları temizler."""
+    from services.rate_limit import RateLimitConfig, RateLimiter, _WindowData
 
-    _RETRO_RATE_LIMITS.clear()
-    _RETRO_RATE_LIMITS[("u1", "d1")] = {"count": 1, "reset_at": 1}
-    _RETRO_RATE_LIMITS[("u1", "d2")] = {"count": 1, "reset_at": 9_999_999_999}
-    _prune_rate_limits(now=1_000)
-    assert ("u1", "d1") not in _RETRO_RATE_LIMITS
-    assert ("u1", "d2") in _RETRO_RATE_LIMITS
-    _RETRO_RATE_LIMITS.clear()
+    rl = RateLimiter(config=RateLimitConfig(requests=5, window_seconds=60), cleanup_interval=0)
+    assert rl.check("live")[0] is True
+    rl._windows["stale"] = _WindowData(timestamps=[1.0])
+
+    assert rl.check("other")[0] is True  # cleanup tetiklenir
+
+    assert "stale" not in rl._windows
+    assert "live" in rl._windows
 
 
 # ---------------------------------------------------------------------------

@@ -408,10 +408,3 @@ def check_login_rate_limit(ip: str, identity: str) -> tuple[bool, int | None]:
         return False, retry
 
     return True, None
-
-
-def _prune_rate_limits(now: float | None = None) -> None:
-    """Tüm limiter'ların temizliğini tetikle (geriye dönük uyumluluk)."""
-    # RateLimiter.check() zaten periyodik temizlik yapıyor
-    # Bu fonksiyon testler için boş bırakılıyor
-    pass

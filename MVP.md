@@ -37,6 +37,7 @@ Piyasadaki geleneksel varlık takip uygulamalarından farklı olarak FutureWalle
 ### 3.1. Modül 1: Tarihsel Portföy Değerleme & İşlem Defteri (Ledger Engine)
 
 * **Event-Sourcing Muhasebe Yapısı:** Tüm işlemler (Alım, Satım, Temettü, Nakit Akışı) zaman damgalı `Event` olarak PocketBase `transactions` koleksiyonunda tutulur.
+* **Nakit Modeli (v8 P4 — Model A):** BUY, `CASH` kovasından maliyet + komisyon düşer; SELL, hasılata eksi komisyon kadar `CASH` ekler. Gerçekleşmiş K/Z ayrıca tutulmaz; snapshot'taki `CASH` pozisyonu gerçekleşen tüm nakit akışını taşır. Portföy değeri = sembol pozisyonları + nakit. (Göç gerekmez; hesaplamadan türetilir.)
 * **Time-Travel Motoru:** Seçilen $T_{\text{başlangıç}}$ tarihindeki portföy snapshot'ı otomatik hesaplanır ve $T_{\text{hedef}}$ tarihindeki fiyatlarla değerlenir.
 * **Fiyat Servisi:** `price_service.py` — yfinance, ccxt ve PocketBase `price_history` cache'ini birleştirir.
 
@@ -120,6 +121,36 @@ FutureWallet/
                                  |  (Claude/Gemini/DS)   |
                                  +-----------------------+
 ```
+
+### Kod Yapısı (v8 P7)
+
+```text
+api/
+  app.py            → uygulama fabrikası, güvenlik header'ları (CSP connect-src 'self'), /health
+  dependencies.py   → auth (cookie+Bearer), CSRF, rate-limit bağımlılıkları, get_client_ip (TEK)
+  schemas.py        → Pydantic şemalar + SYMBOL_PATTERN/PB_ID_PATTERN/Currency/Step (TEK doğruluk kaynağı)
+  exceptions.py     → merkezi hata handler'ları (errors.py sınıflarına bağlı)
+  routers/          → auth, transactions, decisions, portfolio, simulation(+counterfactual), web
+services/           → ledger, decision, ai, price, benchmark, simulation, counterfactual,
+                      pb, rate_limit, scheduler, enums, errors, multi_asset_manager
+config.py           → TÜM env tanımları (.env.example/docker-compose/README ile birebir senkron)
+web_app/            → Jinja2 templates + static (UI yalnız same-origin /api/* çağırır)
+```
+
+### API Yüzeyi
+
+| Önek | Uçlar |
+|---|---|
+| `/api/auth` | `POST login`, `POST logout`, `GET me` |
+| `/api/transactions` | `GET list(tipli filtre)`, `POST create`, `GET {id}`, `DELETE {id}` (void) |
+| `/api/decisions` | `GET list`, `POST`, `GET/PUT/DELETE {id}`, `POST {id}/close`, `GET {id}/target-check`, `POST {id}/evaluate`, `POST {id}/retrospective`, `GET stats` |
+| `/api/portfolio` | `GET snapshot`, `GET value-series`, `POST time-travel`, `POST real-valuation`, `POST benchmark`, `GET market-prices` |
+| `/api/simulation` | `GET monte-carlo`, `POST stress-test`, `POST narrative` |
+| `/api/counterfactual` | `POST shadow-positions`, `GET shadow-positions`, `DELETE shadow-positions/{id}`, `GET compare` |
+| `/web` | `GET /`, `/login`, `/decisions/new` |
+| kök | `GET /health` (PB yoklaması; `pb: ok|down`, down→503) |
+
+Tarayıcı→sunucu trafiği YALNIZ kendi origin'inedir; PocketBase ve OpenRouter çağrıları sunucu tarafındadır (v8 P7).
 
 
 ## 5.5. VaR/CVaR Tanımı ve Ufku

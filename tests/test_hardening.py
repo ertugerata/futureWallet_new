@@ -101,21 +101,21 @@ def test_scheduler_first_run_soon():
     from fastapi.testclient import TestClient
 
     import api.app as appmod
+    from services.scheduler import get_scheduler
 
     with TestClient(appmod.app):
-        if appmod._scheduler is None:
+        scheduler = get_scheduler()
+        if scheduler is None:
             pytest.skip("scheduler kapalı")
         for jid in ("expire_decisions", "refresh_macro"):
-            nrt = appmod._scheduler.get_job(jid).next_run_time
+            nrt = scheduler.get_job(jid).next_run_time
             assert (nrt - datetime.now(timezone.utc)).total_seconds() < 120
 
 
 # --- P4: AI hız sınırı ve hata sızıntısı ------------------------------------------------------
 @pytest.mark.pb
 def test_narrative_rate_limited(api_client, auth_headers, monkeypatch):
-    import api.app as appmod
-
-    monkeypatch.setattr(appmod, "srv_generate_risk_narrative", lambda **k: "ok")
+    monkeypatch.setattr("services.ai_service.generate_risk_narrative", lambda **k: "ok")
     codes = [
         api_client.post("/api/simulation/narrative", headers=auth_headers, json={}).status_code
         for _ in range(8)
@@ -125,7 +125,6 @@ def test_narrative_rate_limited(api_client, auth_headers, monkeypatch):
 
 @pytest.mark.pb
 def test_ai_error_does_not_leak_provider_body(api_client, auth_headers, monkeypatch):
-    import api.app as appmod
     from services.ai_service import AIGenerationError
     from services.rate_limit import reset_ai_rate_limits
 
@@ -134,7 +133,7 @@ def test_ai_error_does_not_leak_provider_body(api_client, auth_headers, monkeypa
     def boom(**k):
         raise AIGenerationError("OpenRouter hatası: HTTP 500 - {'secret':'sk-or-test-123'}")
 
-    monkeypatch.setattr(appmod, "srv_generate_risk_narrative", boom)
+    monkeypatch.setattr("services.ai_service.generate_risk_narrative", boom)
     r = api_client.post("/api/simulation/narrative", headers=auth_headers, json={})
     assert r.status_code == 502 and "sk-or-test-123" not in r.text and "OpenRouter" not in r.text
 
@@ -154,15 +153,7 @@ def test_compose_and_dockerignore():
     env = {e.split("=", 1)[0]: e.split("=", 1)[1] for e in app["environment"] if "=" in e}
     assert env.get("APP_HOST") == "0.0.0.0"
     assert app.get("user") != "root"
-    assert "POCKETBASE_PUBLIC_URL" in env
+    assert "COOKIE_SECURE" in env  # v8 P1/P7: docker'da cookie üretimi yapılandırılabilir
     ign = (ROOT / ".dockerignore").read_text()
     for needle in ("pb_data", "pb_bin", "pb_test_data", "tests", "docs"):
         assert needle in ign
-
-
-def test_login_meta_uses_public_pb_url(api_client, monkeypatch):
-    import config
-
-    monkeypatch.setattr(config, "POCKETBASE_PUBLIC_URL", "http://localhost:8080", raising=False)
-    html = api_client.get("/web/login").text
-    assert 'content="http://localhost:8080"' in html and "pocketbase:8090" not in html

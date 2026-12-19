@@ -48,6 +48,3 @@ setuptools>=84.1.0
 # soupsieve (beautifulsoup4 transitive): CVE-2026-126190/126191/126193
 soupsieve>=4.0.0
 
-# Test / development (Prompt 0, 15)
-pytest>=8.0.0
-pip-audit>=2.0.0
