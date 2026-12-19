@@ -358,15 +358,11 @@ def close_decision(
     sym = dec.get("asset_symbol", "")
     atype = _guess_asset_type(sym)
 
-    # Get outcome price (use provided or fetch market price)
+    # Get outcome price (use provided or fetch market price); None kalırsa sonuç hesaplanmaz
     if outcome_price is not None:
         outcome_p: float | None = outcome_price
     else:
         outcome_p = _get_outcome_price(sym, atype, target_d)
-
-    # If we couldn't get outcome price and none was provided, skip outcome calculations
-    if outcome_p is None:
-        outcome_p = 0.0
 
     entry_p = _get_entry_price(sym, atype, dec)
 
@@ -433,18 +429,31 @@ def decision_to_dict(record) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def get_sentiment_summary(user_id: str | None = None) -> dict[str, int]:
-    """Her sentiment tag'ına göre karar sayıları."""
+def get_sentiment_summary(user_id: str | None = None) -> dict[str, dict]:
+    """Her sentiment tag'ına göre karar sayıları, ortalama getiri, hedef tutma oranı."""
     client = get_client()
     query_params: dict[str, Any] = {}
     if user_id:
         query_params["filter"] = pb_eq("user", user_id)
     records = client.collection("decisions").get_full_list(query_params=query_params)
-    out = {s: 0 for s in SENTIMENT_ALLOWED}
+    out = {
+        s: {"count": 0, "avg_return_pct": 0.0, "target_hit_rate": 0.0} for s in SENTIMENT_ALLOWED
+    }
     for rec in records:
         s = getattr(rec, "sentiment", None)
         if s and s in out:
-            out[s] += 1
+            out[s]["count"] += 1
+            ret = getattr(rec, "outcome_return_pct", None)
+            if ret is not None:
+                # Ortalama güncelle (incremental)
+                n = out[s]["count"]
+                out[s]["avg_return_pct"] = ((n - 1) * out[s]["avg_return_pct"] + ret) / n
+            th = getattr(rec, "target_hit", None)
+            if th is not None:
+                n = out[s]["count"]
+                out[s]["target_hit_rate"] = (
+                    (n - 1) * out[s]["target_hit_rate"] + (1.0 if th else 0.0)
+                ) / n
     return out
 
 
@@ -453,19 +462,62 @@ def get_sentiment_summary(user_id: str | None = None) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 
-def get_status_summary(user_id: str | None = None) -> dict[str, int]:
-    """OPEN / EXPIRED / REVIEWED / CLOSED sayımları."""
+def get_status_summary(user_id: str | None = None) -> dict[str, dict]:
+    """OPEN / EXPIRED / REVIEWED / CLOSED sayımları, ortalama getiri, hedef tutma oranı."""
     client = get_client()
     decisions = client.collection("decisions")
     query_params: dict[str, Any] = {}
     if user_id:
         query_params["filter"] = pb_eq("user", user_id)
     records = decisions.get_full_list(query_params=query_params)
-    out = {s: 0 for s in STATUS_ALLOWED}
+    out = {s: {"count": 0, "avg_return_pct": 0.0, "target_hit_rate": 0.0} for s in STATUS_ALLOWED}
     for rec in records:
         s = getattr(rec, "status", None)
         if s and s in out:
-            out[s] += 1
+            out[s]["count"] += 1
+            ret = getattr(rec, "outcome_return_pct", None)
+            if ret is not None:
+                n = out[s]["count"]
+                out[s]["avg_return_pct"] = ((n - 1) * out[s]["avg_return_pct"] + ret) / n
+            th = getattr(rec, "target_hit", None)
+            if th is not None:
+                n = out[s]["count"]
+                out[s]["target_hit_rate"] = (
+                    (n - 1) * out[s]["target_hit_rate"] + (1.0 if th else 0.0)
+                ) / n
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 8c. get_action_summary
+# ---------------------------------------------------------------------------
+
+
+def get_action_summary(user_id: str | None = None) -> dict[str, dict]:
+    """Her action (BUY/SELL/HOLD) için karar sayıları, ortalama getiri, hedef tutma oranı."""
+    client = get_client()
+    decisions = client.collection("decisions")
+    query_params: dict[str, Any] = {}
+    if user_id:
+        query_params["filter"] = pb_eq("user", user_id)
+    records = decisions.get_full_list(query_params=query_params)
+    from services.enums import ACTION_ALLOWED
+
+    out = {a: {"count": 0, "avg_return_pct": 0.0, "target_hit_rate": 0.0} for a in ACTION_ALLOWED}
+    for rec in records:
+        a = getattr(rec, "action", None)
+        if a and a in out:
+            out[a]["count"] += 1
+            ret = getattr(rec, "outcome_return_pct", None)
+            if ret is not None:
+                n = out[a]["count"]
+                out[a]["avg_return_pct"] = ((n - 1) * out[a]["avg_return_pct"] + ret) / n
+            th = getattr(rec, "target_hit", None)
+            if th is not None:
+                n = out[a]["count"]
+                out[a]["target_hit_rate"] = (
+                    (n - 1) * out[a]["target_hit_rate"] + (1.0 if th else 0.0)
+                ) / n
     return out
 
 
@@ -654,6 +706,7 @@ def auto_close_expired_decisions(days_before: int = 0) -> list[dict]:
     """Hedef tarihleri dolmuş ama REVIEWED yapılmamış kararları EXPIRED yapar ve sonuçları doldurur."""
     cutoff = utc_today() - timedelta(days=days_before)
     closed: list[dict] = []
+    failed_ids: list[str] = []
 
     # Admin client ile tüm OPEN kararları çek (user client listRule sadece kendi kararlarını görür)
     admin = get_admin_client()
@@ -676,20 +729,69 @@ def auto_close_expired_decisions(days_before: int = 0) -> list[dict]:
         user_id = record.user
         dec_id = record.id
 
-        # Evaluate outcome
-        evaluate_decision(user_id, dec_id, as_of=target_d)
-
-        # Set status to EXPIRED (system write)
+        # Her karar izole: biri patlasa da diğerleri işlenir (v8 P5)
         try:
+            evaluate_decision(user_id, dec_id, as_of=target_d)
             admin_update("decisions", dec_id, {"status": "EXPIRED"}, user_id)
-            # Refresh the decision dict
             updated = get_decision(dec_id)
             if updated:
                 closed.append(updated)
         except Exception as exc:
-            logger.error("Karar EXPIRED yapılamadı (%s): %s", dec_id, exc)
+            failed_ids.append(dec_id)
+            logger.error("auto_close başarısız (%s): %s", dec_id, exc)
 
+    if failed_ids:
+        logger.error("auto_close: %d karar başarısız: %s", len(failed_ids), failed_ids)
     return closed
+
+
+def _get_market_prices(
+    symbol: str,
+    atype: str,
+    decision_date: date | None,
+    target_date: date | None,
+    price_fn: Callable[[str], float | None],
+) -> tuple[float | None, float | None]:
+    """Entry ve outcome fiyatlarını al."""
+    from services.price_service import get_price_on
+
+    entry_price = None
+    if decision_date:
+        entry_price = get_price_on(symbol, atype, decision_date)
+
+    outcome_price = None
+    if target_date:
+        outcome_price = get_price_on(symbol, atype, target_date)
+    if outcome_price is None:
+        outcome_price = price_fn(symbol)
+
+    return entry_price, outcome_price
+
+
+def _validate_ai_config() -> None:
+    """AI konfigürasyonunu doğrula."""
+    if not config.OPENROUTER_API_KEY or not config.OPENROUTER_API_KEY.strip():
+        raise AIUnavailableError("OpenRouter API anahtarı yapılandırılmadı")
+    if not config.OPENROUTER_MODELS or not config.OPENROUTER_MODELS.strip():
+        raise AIGenerationError("AI model listesi boş")
+
+
+def _build_update_fields(retrospective: str, status: str) -> dict[str, Any]:
+    """DB güncelleme alanlarını oluştur."""
+    update_fields: dict[str, Any] = {"ai_retrospective": retrospective}
+    if status in ("EXPIRED", "REVIEWED"):
+        update_fields["status"] = "REVIEWED"
+    return update_fields
+
+
+def _build_response(decision_id: str, retrospective: str, status: str) -> dict:
+    """Yanıt dict'ini oluştur."""
+    return {
+        "decision_id": decision_id,
+        "retrospective": retrospective,
+        "status": "REVIEWED" if status in ("EXPIRED", "REVIEWED") else status,
+        "api_available": True,
+    }
 
 
 def generate_ai_retrospective(
@@ -697,44 +799,53 @@ def generate_ai_retrospective(
     price_fn: Callable[[str], float | None] | None = None,
     market_context: str | None = None,
 ) -> dict:
-    """Bir karar için AI post-mortem (retrospektif) üretir."""
+    """Bir karar için AI post-mortem (retrospektif) üretir.
+
+    Sadece EXPIRED/REVIEWED kararlar için status REVIEWED yapar.
+    OPEN kararlar için sadece ai_retrospective yazılır, status değiştirilmez.
+    Entry price = karar tarihi fiyatı, outcome price = vade/güncel fiyat.
+    """
     decision = get_decision(decision_id)
     if decision is None:
         raise AIUnavailableError("Karar bulunamadı")
+
+    user_id = decision.get("user")
+    if not user_id:
+        raise ForbiddenError("Karar sahipliği belirlenemedi")
 
     if price_fn is None:
         mgr = AssetManager()
         price_fn = lambda sym: mgr.get_price(sym, _guess_asset_type(sym))
 
-    current_price = price_fn(decision["asset_symbol"]) if decision["asset_symbol"] else None
-    market_data = {"price_on_decision": current_price} if current_price else None
+    symbol = decision.get("asset_symbol", "")
+    atype = _guess_asset_type(symbol)
+    decision_date = decision.get("decision_date")
+    target_date = decision.get("target_date")
+    status = decision.get("status", "OPEN")
 
-    if not config.OPENROUTER_API_KEY or not config.OPENROUTER_API_KEY.strip():
-        raise AIUnavailableError("OpenRouter API anahtarı yapılandırılmadı")
+    entry_price, outcome_price = _get_market_prices(
+        symbol, atype, decision_date, target_date, price_fn
+    )
 
-    if not config.OPENROUTER_MODELS or not config.OPENROUTER_MODELS.strip():
-        raise AIGenerationError("AI model listesi boş")
+    market_data = {}
+    if entry_price is not None:
+        market_data["price_on_decision"] = entry_price
+    if outcome_price is not None:
+        market_data["price_on_maturity"] = outcome_price
+
+    _validate_ai_config()
 
     try:
         retrospective = generate_decision_retrospective(
             decision,
-            market_data=market_data,
+            market_data=market_data if market_data else None,
             api_key=config.OPENROUTER_API_KEY,
         )
 
-        # Başarılı → DB güncelle
-        client = get_client()
-        client.collection("decisions").update(
-            decision_id,
-            {"ai_retrospective": retrospective, "status": "REVIEWED"},
-        )
+        update_fields = _build_update_fields(retrospective, status)
+        admin_update("decisions", decision_id, update_fields, user_id)
 
-        return {
-            "decision_id": decision_id,
-            "retrospective": retrospective,
-            "status": "REVIEWED",
-            "api_available": True,
-        }
+        return _build_response(decision_id, retrospective, status)
 
     except AIUnavailableError:
         raise

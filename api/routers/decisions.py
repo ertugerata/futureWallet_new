@@ -76,12 +76,17 @@ def get_decision_stats(
     pb: PocketBase = Depends(get_pb_user),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    """Sentiment ve action bazında karar istatistikleri."""
-    from services.decision_service import get_sentiment_summary, get_status_summary
+    """Sentiment ve action bazında karar istatistikleri (ortalama getiri, hedef tutma oranı dahil)."""
+    from services.decision_service import (
+        get_action_summary,
+        get_sentiment_summary,
+        get_status_summary,
+    )
 
     sentiment_stats = get_sentiment_summary(current_user.id)
     status_stats = get_status_summary(current_user.id)
-    return {"sentiment": sentiment_stats, "status": status_stats}
+    action_stats = get_action_summary(current_user.id)
+    return {"sentiment": sentiment_stats, "status": status_stats, "action": action_stats}
 
 
 @router.get("/{decision_id}")

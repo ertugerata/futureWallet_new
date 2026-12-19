@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -23,7 +24,15 @@ from fastapi.testclient import TestClient
 # Setup test environment variables before importing app/config
 # ---------------------------------------------------------------------------
 
-DEFAULT_PORT = 8090
+
+def _free_port() -> int:
+    """Host'ta çalışan başka PocketBase (örn. dev container) ile çakışmayı önle."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+DEFAULT_PORT = _free_port()
 os.environ["POCKETBASE_EMAIL"] = "test_admin@futurewallet.test"
 os.environ["POCKETBASE_PASSWORD"] = "TestPass123!@Pass"
 os.environ["POCKETBASE_URL"] = f"http://127.0.0.1:{DEFAULT_PORT}"

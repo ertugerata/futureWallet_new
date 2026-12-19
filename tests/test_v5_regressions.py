@@ -186,11 +186,35 @@ def test_csp_script_src_self() -> None:
 
 @pytest.mark.pb
 def test_auto_retrospective_job_added_when_enabled(pb_clean, monkeypatch) -> None:
-    """AUTO_RETROSPECTIVE=true iken scheduler job eklenir."""
-    from config import AUTO_RETROSPECTIVE
+    """AUTO_RETROSPECTIVE=true iken scheduler job GERÇEKTEN eklenir (v8 P5: boş test yerine)."""
+    import config
+    import services.scheduler as sched
 
-    # Config'te AUTO_RETROSPECTIVE=true ise job eklenir
-    assert hasattr(AUTO_RETROSPECTIVE, "__bool__")
+    class _FakeScheduler:
+        def __init__(self) -> None:
+            self.job_ids: list[str] = []
+            self.running = False
+
+        def add_job(self, func, *args, id=None, **kwargs) -> None:
+            if id:
+                self.job_ids.append(id)
+
+        def start(self) -> None:
+            self.running = True
+
+    fake = _FakeScheduler()
+    monkeypatch.setattr(sched, "BackgroundScheduler", lambda: fake)
+    monkeypatch.setattr(sched, "_scheduler", None)
+    monkeypatch.setattr(config, "ENABLE_SCHEDULER", True)
+    monkeypatch.setattr(config, "WEB_CONCURRENCY", 1)
+    monkeypatch.setattr(config, "SCHEDULER_LEADER", False)
+    monkeypatch.setattr(config, "AUTO_RETROSPECTIVE", True)
+
+    sched.start_scheduler()
+
+    assert "auto_retrospective" in fake.job_ids
+    # Job gövdesi AI kapalıyken bile istisna fırlatmamalı (ImportError regresyonu)
+    sched._run_auto_retrospective()
 
 
 @pytest.mark.pb

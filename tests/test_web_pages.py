@@ -45,7 +45,9 @@ def test_csp_header_blocks_inline_style(api_client) -> None:
     csp = resp.headers.get("content-security-policy", "")
     assert "style-src 'self'" in csp
     assert "unsafe-inline" not in csp
-    assert "connect-src 'self' http://127.0.0.1:8090" in csp, "PB origin connect-src'te olmalı"
+    import config
+
+    assert f"connect-src 'self' {config.POCKETBASE_URL}" in csp, "PB origin connect-src'te olmalı"
     assert 'style="' not in resp.text, "dashboard inline style içermemeli (CSP ihlali)"
 
 

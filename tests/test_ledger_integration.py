@@ -193,4 +193,7 @@ def test_decisions_stats_route_not_404(api_client, pb_clean, auth_headers) -> No
     data = resp.json()
     assert "sentiment" in data
     assert "status" in data
-    assert data["sentiment"]["STRATEGIC"] >= 1
+    assert "action" in data
+    # v8 P5: yanıt şeması {count, avg_return_pct, target_hit_rate}
+    assert data["sentiment"]["STRATEGIC"]["count"] >= 1
+    assert data["action"]["BUY"]["count"] >= 1

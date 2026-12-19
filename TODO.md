@@ -3,6 +3,8 @@
 > **Kaynak & Dayanak:** Durum tespiti Graphify bilgi grafiği (`graphify-out/`) ve gerçek PocketBase (v0.40.6) test koşusu ile yapıldı. Kapanan v3 denetiminin ham prompt dosyaları (`FUTUREWALLET_DUZELTME_PROMPTLARI.md`, `SPRINT_PLANI_KALANLAR.md`, `GUNCEL_IS_PLANI.md`) 2026-11-17'de arşivden kaldırıldı — geçmişleri git log'da. v4 sertleştirme çalışması (`feat/v4-critical-hardening` dalı) 2026-11-21'de tamamlandı. **v5 doğrulaması sırasında 9 yeni hata bulundu** (Prompt 1-9). **v5 tamamlandı: 159/159 test + 10/10 hardening yeşil.** **v7 kritik sertleştirme (P1-P7) tamamlandı: 159/159 test + 10/10 hardening yeşil.**
 > **Temel İlke (Prompt 0):** Yalnızca gerçek PocketBase entegrasyon testinden geçen maddeler `[x]` yapılabilir.
 > **Doğrulama kanıtı:** `pytest tests` → **159/159 geçti** (tek oturum, gerçek PB sunucusu ile; v4 hardening testleri dahil); `ruff check .` ve `ruff format --check .` **sıfır hata**; `mypy api services config.py web_app` (gevşek mod) hatasız; `python -c "import api.app"` başarılı. Sertleştirme regresyon testleri (`tests/test_hardening.py`) 10/10 yeşil.
+>
+> **v8 ilerlemesi (2026-12-19):** `FUTUREWALLET_DUZELTME_PROMPTLARI_v8.md` P1–P5 tamamlandı; doğrulama `pytest -q` → **172/172 geçti** (gerçek PB; `tests/test_v8_p5_decision_ai.py` 13 test + v5 boş testinin gerçek hâli dahil), `ruff check .` + `ruff format --check .` + `mypy` sıfır hata. P6–P8 açık.
 
 ---
 

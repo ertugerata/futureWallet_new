@@ -42,10 +42,10 @@ def _run_daily_macro_refresh() -> None:
 
 def _run_auto_retrospective() -> None:
     """AUTO_RETROSPECTIVE=true iken EXPIRED kararlar için AI retrospektif üretir."""
-    from services.ai_service import generate_retrospective_for_expired_decisions
-    from services.pb import get_admin_client
-
     try:
+        from services.ai_service import generate_retrospective_for_expired_decisions
+        from services.pb import get_admin_client
+
         admin = get_admin_client()
         count = generate_retrospective_for_expired_decisions(admin)
         logger.info("auto_retrospective job: %d karar için retrospektif üretildi", count)

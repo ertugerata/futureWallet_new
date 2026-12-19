@@ -6,6 +6,7 @@ OpenRouter üzerinden LLM çağrıları (fallback zinciri, hız sınırı, hata 
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import httpx
 
 import config
-from services.errors import AIGenerationError, AIUnavailableError
+from services.errors import AIGenerationError, AIUnavailableError, ValidationFailed
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +28,9 @@ def _sanitize_user_input(text: str, max_len: int = 2000) -> str:
     """Kullanıcı metnini sınırlayıcı etiket ile sarmala ve uzunluğunu kıs."""
     if not text:
         return ""
-    # Etiket kaçırma: <user_input> ve </user_input> dizilerini HTML entity'ye çevir
-    safe = text.replace("<user_input>", "&lt;user_input&gt;").replace(
-        "</user_input>", "&lt;/user_input&gt;"
-    )
+    # Etiket kaçırma: <user_input>/</user_input> dizilerini HTML entity'ye çevir
+    # (büyük/küçük harf ve boşluk varyantları dahil, v8 P5)
+    safe = re.sub(r"<\s*(/?)\s*user_input\s*>", r"&lt;\1user_input&gt;", text, flags=re.IGNORECASE)
     truncated = safe[:max_len]
     return f"<user_input>{truncated}</user_input>"
 
@@ -118,20 +118,71 @@ def _build_risk_narrative_prompt(
     simulation_result: dict[str, Any] | None,
     context: dict[str, Any] | None = None,
 ) -> str:
-    """Risk anlatısı için kullanıcı prompt'u."""
+    """Risk anlatısı için kullanıcı prompt'u.
+
+    Güvenlik (v8 P5): yalnızca bilinen anahtarlar ve SAYI değerler prompt'a
+    girer (beyaz liste); serileştirilmiş ham girdi 16 KB'ı aşarsa
+    ValidationFailed (router 422'ye çevirir) fırlatır; kullanıcı serbest
+    metni <user_input> etiketiyle sarılır ve etiket kaçırması büyük/küçük
+    harf duyarsızdır.
+    """
+    ALLOWED_PERCENTILE_KEYS = {"portfolio", "asset"}
+    ALLOWED_PERCENTILE_STAT_KEYS = {"p5", "p50", "p95", "p99"}
+    ALLOWED_RISK_KEYS = {
+        "var_95",
+        "var_99",
+        "cvar_95",
+        "cvar_99",
+        "var_95_pct",
+        "var_99_pct",
+        "cvar_95_pct",
+        "cvar_99_pct",
+    }
+
+    MAX_INPUT_SIZE = 16 * 1024  # 16 KB
+
+    def _is_number(v: Any) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def _num_subset(d: dict, allowed: set) -> dict:
+        return {k: v for k, v in d.items() if k in allowed and _is_number(v)}
+
+    if simulation_result:
+        try:
+            raw_serialized = json.dumps(simulation_result, default=str, ensure_ascii=False)
+        except (TypeError, ValueError) as exc:
+            raise ValidationFailed("Risk narrative girdisi serileştirilemiyor") from exc
+        if len(raw_serialized.encode("utf-8")) > MAX_INPUT_SIZE:
+            raise ValidationFailed("Risk narrative girdisi 16 KB sınırını aşıyor")
+
     parts = ["Simülasyon Özeti:"]
     if simulation_result:
-        parts.append(f"  Simülasyon Sayısı: {simulation_result.get('n_simulations', '?')}")
-        parts.append(f"  Gün Sayısı: {simulation_result.get('days', '?')}")
-        percentiles = simulation_result.get("percentile_values", {})
-        for key, val in percentiles.items():
-            parts.append(f"  {key}: {val}")
+        parts.append(
+            f"  Simülasyon Sayısı: {simulation_result.get('n_simulations') if _is_number(simulation_result.get('n_simulations')) else '?'}"
+        )
+        parts.append(
+            f"  Gün Sayısı: {simulation_result.get('days') if _is_number(simulation_result.get('days')) else '?'}"
+        )
+
+        percentiles = simulation_result.get("percentile_values")
+        if isinstance(percentiles, dict):
+            for pkey in ALLOWED_PERCENTILE_KEYS:
+                pval = percentiles.get(pkey)
+                if isinstance(pval, dict):
+                    safe_pval = _num_subset(pval, ALLOWED_PERCENTILE_STAT_KEYS)
+                    if safe_pval:
+                        parts.append(f"  {pkey}: {safe_pval}")
+
+        risk = simulation_result.get("risk")
+        if isinstance(risk, dict):
+            for rkey, rval in sorted(_num_subset(risk, ALLOWED_RISK_KEYS).items()):
+                parts.append(f"  Risk {rkey}: {rval}")
     else:
         parts.append("  Simülasyon verisi sağlanmadı.")
 
     if context:
         parts.append("")
-        parts.append(f"Bağlam: {_sanitize_user_input(str(context))}")
+        parts.append(f"Bağlam:\n{_sanitize_user_input(str(context))}")
 
     return "\n".join(parts)
 
@@ -266,3 +317,110 @@ def generate_risk_narrative(
         api_key=api_key,
         models=models,
     )
+
+
+# ---------------------------------------------------------------------------
+# Auto Retrospective for Expired Decisions (Scheduler Job)
+# ---------------------------------------------------------------------------
+
+
+def generate_retrospective_for_expired_decisions(admin_client) -> int:
+    """
+    EXPIRED statüsündeki ve ai_retrospektifi boş olan kararlar için
+    AI post-mortem üretir. Kullanıcı başına günlük limit uygular.
+
+    Args:
+        admin_client: PocketBase admin client
+
+    Returns:
+        İşlenen karar sayısı
+    """
+    from config import AUTO_RETROSPECTIVE_DAILY_LIMIT, OPENROUTER_API_KEY, OPENROUTER_MODELS
+    from services.asset_types import _guess_asset_type
+    from services.decision_service import admin_update, get_decision
+    from services.price_service import get_price_on
+
+    if not OPENROUTER_API_KEY or not OPENROUTER_API_KEY.strip():
+        logger.warning("OPENROUTER_API_KEY yok; auto_retrospective atlanıyor")
+        return 0
+
+    if not OPENROUTER_MODELS or not OPENROUTER_MODELS.strip():
+        logger.warning("OPENROUTER_MODELS yok; auto_retrospective atlanıyor")
+        return 0
+
+    # EXPIRED ve ai_retrospective boş olan kararları bul
+    records = admin_client.collection("decisions").get_full_list(
+        query_params={
+            "filter": "status = 'EXPIRED' && ai_retrospective = ''",
+            "sort": "target_date",
+        }
+    )
+
+    if not records:
+        return 0
+
+    # Kullanıcı başına sayacı tut
+    user_counts: dict[str, int] = {}
+    processed = 0
+
+    for record in records:
+        user_id = record.user
+        dec_id = record.id
+
+        # Günlük kullanıcı limiti kontrolü
+        count = user_counts.get(user_id, 0)
+        if count >= AUTO_RETROSPECTIVE_DAILY_LIMIT:
+            logger.info(
+                "Kullanıcı %s günlük auto_retrospective limitine ulaştı (%d), atlanıyor",
+                user_id,
+                AUTO_RETROSPECTIVE_DAILY_LIMIT,
+            )
+            continue
+
+        try:
+            # Karar detaylarını al
+            decision = get_decision(dec_id)
+            if not decision:
+                logger.warning("Karar bulunamadı: %s", dec_id)
+                continue
+
+            # Entry price (karar anı fiyatı) ve outcome price (vade fiyatı) al
+            symbol = decision.get("asset_symbol", "")
+            atype = _guess_asset_type(symbol)
+            decision_date = decision.get("decision_date")
+            target_date = decision.get("target_date")
+
+            entry_price = None
+            outcome_price = None
+
+            if decision_date:
+                entry_price = get_price_on(symbol, atype, decision_date)
+            if target_date:
+                outcome_price = get_price_on(symbol, atype, target_date)
+
+            market_data = {}
+            if entry_price is not None:
+                market_data["price_on_decision"] = entry_price
+            if outcome_price is not None:
+                market_data["price_on_maturity"] = outcome_price
+
+            # AI retrospektif üret
+            retrospective = generate_decision_retrospective(
+                decision,
+                market_data=market_data if market_data else None,
+                api_key=OPENROUTER_API_KEY,
+            )
+
+            # DB güncelle (admin_update ile sahiplik kontrolü)
+            admin_update("decisions", dec_id, {"ai_retrospective": retrospective}, user_id)
+
+            user_counts[user_id] = count + 1
+            processed += 1
+            logger.info("Auto retrospektif üretildi: %s (user: %s)", dec_id, user_id)
+
+        except Exception as exc:
+            # Tek karar hatası diğerlerini durdurmasın
+            logger.error("Auto retrospektif hatası (%s): %s", dec_id, exc)
+            continue
+
+    return processed
